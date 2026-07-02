@@ -68,9 +68,11 @@ static void refresh_desktop_state(void)
 {
     struct x86_64_timer_state timer;
     struct x86_64_keyboard_state keyboard;
+    struct x86_64_mouse_state mouse;
 
     x86_64_timer_get_state(&timer);
     x86_64_keyboard_get_state(&keyboard);
+    x86_64_mouse_get_state(&mouse);
 
     desktop_state.timer_ready = timer.timer_ok;
     desktop_state.scheduler_observed_ticks = timer.ticks;
@@ -78,7 +80,14 @@ static void refresh_desktop_state(void)
         timer.ticks / desktop_state.scheduler_quantum_ticks;
     desktop_state.scheduler_tick_ready =
         (desktop_state.scheduler_observed_ticks != 0U) ? 1U : 0U;
-    desktop_state.input_ready = keyboard.keyboard_ok;
+    desktop_state.input_keyboard_ready = keyboard.keyboard_ok;
+    desktop_state.input_mouse_ready = mouse.mouse_ok;
+    desktop_state.input_mouse_detected = mouse.device_detected;
+    desktop_state.input_mouse_packets = mouse.packets_seen;
+    desktop_state.input_mouse_buttons = mouse.buttons;
+    desktop_state.input_ready =
+        ((desktop_state.input_keyboard_ready != 0U) &&
+         (desktop_state.input_mouse_ready != 0U)) ? 1U : 0U;
     desktop_state.input_buffer_capacity = keyboard.buffer_capacity;
     desktop_state.input_buffered_chars = keyboard.buffered_chars;
     desktop_state.input_event_capacity = keyboard.event_queue_capacity;
@@ -88,6 +97,7 @@ static void refresh_desktop_state(void)
     desktop_state.input_event_latest_sequence = keyboard.event_latest_sequence;
     desktop_state.input_event_service_ready =
         ((keyboard.keyboard_ok != 0U) &&
+         (mouse.mouse_ok != 0U) &&
          (keyboard.event_queue_capacity == X86_64_INPUT_EVENT_QUEUE_CAPACITY)) ? 1U : 0U;
     desktop_state.storage_readonly_vfs_ready = 1U;
     desktop_state.storage_session_ready = x86_64_vfs_session_storage_ready();
@@ -150,6 +160,21 @@ u64 x86_64_desktop_services_snapshot(char *buffer, u64 size)
     offset = append_char(buffer, size, offset, '\n');
     offset = append_string(buffer, size, offset, "input-ready ");
     offset = append_u32(buffer, size, offset, desktop_state.input_ready);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "input-keyboard-ready ");
+    offset = append_u32(buffer, size, offset, desktop_state.input_keyboard_ready);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "input-mouse-ready ");
+    offset = append_u32(buffer, size, offset, desktop_state.input_mouse_ready);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "input-mouse-detected ");
+    offset = append_u32(buffer, size, offset, desktop_state.input_mouse_detected);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "input-mouse-packets ");
+    offset = append_u32(buffer, size, offset, desktop_state.input_mouse_packets);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "input-mouse-buttons ");
+    offset = append_u32(buffer, size, offset, desktop_state.input_mouse_buttons);
     offset = append_char(buffer, size, offset, '\n');
     offset = append_string(buffer, size, offset, "input-buffered ");
     offset = append_u32(buffer, size, offset, desktop_state.input_buffered_chars);
@@ -265,6 +290,8 @@ void x86_64_desktop_services_run_smoke(struct x86_64_desktop_services_state *sta
         ((desktop_state.initialized != 0U) &&
          (desktop_state.scheduler_tick_ready != 0U) &&
          (desktop_state.input_ready != 0U) &&
+         (desktop_state.input_keyboard_ready != 0U) &&
+         (desktop_state.input_mouse_ready != 0U) &&
          (desktop_state.input_event_service_ready != 0U) &&
          (desktop_state.storage_readonly_vfs_ready != 0U) &&
          (desktop_state.storage_session_ready != 0U) &&
