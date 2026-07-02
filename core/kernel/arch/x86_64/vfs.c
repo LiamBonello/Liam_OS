@@ -32,14 +32,22 @@ extern const u8 x86_64_user_windowd_image_end[];
 extern const u8 x86_64_user_windowd_service_image_start[];
 extern const u8 x86_64_user_windowd_service_image_end[];
 
+#define X86_64_VFS_PERSISTENT_NODE_BASE 0x40000000U
 #define X86_64_VFS_RAM_NODE_BASE 0x80000000U
 #define X86_64_VFS_DIR_LIST_BYTES 512ULL
+#define X86_64_VFS_PERSISTENT_NODE_COUNT 16U
 
 struct x86_64_vfs_node {
     const char *path;
     const u8 *data;
     u64 size;
     u32 type;
+};
+
+struct x86_64_vfs_persistent_node {
+    u32 used;
+    u32 type;
+    char path[X86_64_VFS_PATH_MAX_BYTES];
 };
 
 struct x86_64_vfs_ram_node {
@@ -53,6 +61,7 @@ struct x86_64_vfs_ram_node {
 static const char x86_64_vfs_dir_root[] =
     "bin\n"
     "etc\n"
+    "home\n"
     "proc\n"
     "sbin\n"
     "tmp\n"
@@ -93,7 +102,7 @@ static const char x86_64_vfs_file_os_release[] =
     "BUILD=dev\n";
 
 static const char x86_64_vfs_file_motd[] =
-    "Liam_OS x86_64 RAM filesystem mounted.\n";
+    "Liam_OS x86_64 persistent and RAM filesystems mounted.\n";
 
 static const char x86_64_vfs_file_version[] =
     "Liam_OS Core x86_64 0.8.69-dev\n";
@@ -153,6 +162,7 @@ static const char x86_64_vfs_file_files[] =
     "/etc/motd\n"
     "/etc/os-release\n"
     "/etc/storage.conf\n"
+    "/home\n"
     "/proc\n"
     "/proc/version\n"
     "/sbin\n"
@@ -167,6 +177,7 @@ static const struct x86_64_vfs_node x86_64_vfs_nodes[] = {
     {"/", (const u8 *)x86_64_vfs_dir_root, sizeof(x86_64_vfs_dir_root) - 1ULL, X86_64_VFS_NODE_DIRECTORY},
     {"/bin", (const u8 *)x86_64_vfs_dir_bin, sizeof(x86_64_vfs_dir_bin) - 1ULL, X86_64_VFS_NODE_DIRECTORY},
     {"/etc", (const u8 *)x86_64_vfs_dir_etc, sizeof(x86_64_vfs_dir_etc) - 1ULL, X86_64_VFS_NODE_DIRECTORY},
+    {"/home", (const u8 *)0, 0ULL, X86_64_VFS_NODE_DIRECTORY},
     {"/proc", (const u8 *)x86_64_vfs_dir_proc, sizeof(x86_64_vfs_dir_proc) - 1ULL, X86_64_VFS_NODE_DIRECTORY},
     {"/sbin", (const u8 *)x86_64_vfs_dir_sbin, sizeof(x86_64_vfs_dir_sbin) - 1ULL, X86_64_VFS_NODE_DIRECTORY},
     {"/tmp", (const u8 *)0, 0ULL, X86_64_VFS_NODE_DIRECTORY},
@@ -203,8 +214,15 @@ static const struct x86_64_vfs_node x86_64_vfs_nodes[] = {
 static u8 x86_64_vfs_session_storage[X86_64_VFS_RAM_FILE_BYTES];
 static u8 x86_64_vfs_persistent_storage[X86_64_VFS_RAM_FILE_BYTES];
 static u64 x86_64_vfs_session_storage_size;
+static struct x86_64_vfs_persistent_node x86_64_vfs_persistent_nodes[X86_64_VFS_PERSISTENT_NODE_COUNT];
 static struct x86_64_vfs_ram_node x86_64_vfs_ram_nodes[X86_64_VFS_RAM_NODE_COUNT];
 static char x86_64_vfs_dir_listing[X86_64_VFS_DIR_LIST_BYTES];
+
+static u32 x86_64_vfs_is_persistent_index(u32 index)
+{
+    return (index >= X86_64_VFS_PERSISTENT_NODE_BASE &&
+            (index - X86_64_VFS_PERSISTENT_NODE_BASE) < X86_64_VFS_PERSISTENT_NODE_COUNT) ? 1U : 0U;
+}
 
 static u32 x86_64_vfs_is_ram_index(u32 index)
 {
@@ -339,6 +357,48 @@ static u32 x86_64_vfs_is_tmp_path(const char *path)
             path[3] == 'p' && path[4] == '/') ? 1U : 0U;
 }
 
+static u32 x86_64_vfs_is_home_path(const char *path)
+{
+    return (x86_64_vfs_path_equals(path, "/home") != 0U ||
+            (path[0] == '/' && path[1] == 'h' && path[2] == 'o' &&
+             path[3] == 'm' && path[4] == 'e' && path[5] == '/')) ? 1U : 0U;
+}
+
+static u32 x86_64_vfs_persistent_path_to_liamfs(const char *path, char *liamfs_path)
+{
+    if (x86_64_vfs_is_home_path(path) == 0U &&
+        x86_64_vfs_path_equals(path, "/etc/liam.conf") == 0U) {
+        return 0U;
+    }
+
+    u64 in = 1ULL;
+    u64 out = 0ULL;
+    while (path[in] != '\0' && out + 1ULL < X86_64_VFS_PATH_MAX_BYTES) {
+        liamfs_path[out++] = path[in++];
+    }
+    if (path[in] != '\0' || out == 0ULL) {
+        return 0U;
+    }
+    liamfs_path[out] = '\0';
+    return 1U;
+}
+
+static u32 x86_64_vfs_liamfs_node_type(const char *path)
+{
+    char liamfs_path[X86_64_VFS_PATH_MAX_BYTES];
+    u32 size = 0U;
+    if (x86_64_vfs_persistent_path_to_liamfs(path, liamfs_path) == 0U) {
+        return 0U;
+    }
+    if (x86_64_liamfs_file_size(liamfs_path, &size) != 0U) {
+        return X86_64_VFS_NODE_FILE;
+    }
+    if (x86_64_liamfs_directory_contains(liamfs_path) != 0U) {
+        return X86_64_VFS_NODE_DIRECTORY;
+    }
+    return 0U;
+}
+
 static u32 x86_64_vfs_static_find_node(const char *path)
 {
     for (u32 i = 0U; i < X86_64_VFS_STATIC_NODE_COUNT; ++i) {
@@ -347,6 +407,66 @@ static u32 x86_64_vfs_static_find_node(const char *path)
         }
     }
     return X86_64_VFS_NO_NODE;
+}
+
+static u32 x86_64_vfs_persistent_cache_node(const char *path, u32 type)
+{
+    for (u32 i = 0U; i < X86_64_VFS_PERSISTENT_NODE_COUNT; ++i) {
+        if (x86_64_vfs_persistent_nodes[i].used != 0U &&
+            x86_64_vfs_path_equals(path, x86_64_vfs_persistent_nodes[i].path) != 0U) {
+            x86_64_vfs_persistent_nodes[i].type = type;
+            return X86_64_VFS_PERSISTENT_NODE_BASE + i;
+        }
+    }
+
+    for (u32 i = 0U; i < X86_64_VFS_PERSISTENT_NODE_COUNT; ++i) {
+        if (x86_64_vfs_persistent_nodes[i].used == 0U) {
+            x86_64_vfs_persistent_nodes[i].used = 1U;
+            x86_64_vfs_persistent_nodes[i].type = type;
+            x86_64_vfs_copy_path(x86_64_vfs_persistent_nodes[i].path, path);
+            return X86_64_VFS_PERSISTENT_NODE_BASE + i;
+        }
+    }
+
+    return X86_64_VFS_NO_NODE;
+}
+
+static void x86_64_vfs_uncache_persistent_node(const char *path)
+{
+    for (u32 i = 0U; i < X86_64_VFS_PERSISTENT_NODE_COUNT; ++i) {
+        if (x86_64_vfs_persistent_nodes[i].used != 0U &&
+            x86_64_vfs_path_equals(path, x86_64_vfs_persistent_nodes[i].path) != 0U) {
+            x86_64_vfs_persistent_nodes[i].used = 0U;
+            x86_64_vfs_persistent_nodes[i].type = 0U;
+            x86_64_vfs_persistent_nodes[i].path[0] = '\0';
+            return;
+        }
+    }
+}
+
+static u32 x86_64_vfs_persistent_find_node(const char *path)
+{
+    u32 type = 0U;
+    for (u32 i = 0U; i < X86_64_VFS_PERSISTENT_NODE_COUNT; ++i) {
+        if (x86_64_vfs_persistent_nodes[i].used != 0U &&
+            x86_64_vfs_path_equals(path, x86_64_vfs_persistent_nodes[i].path) != 0U) {
+            type = x86_64_vfs_liamfs_node_type(path);
+            if (type == 0U) {
+                x86_64_vfs_persistent_nodes[i].used = 0U;
+                x86_64_vfs_persistent_nodes[i].type = 0U;
+                x86_64_vfs_persistent_nodes[i].path[0] = '\0';
+                return X86_64_VFS_NO_NODE;
+            }
+            x86_64_vfs_persistent_nodes[i].type = type;
+            return X86_64_VFS_PERSISTENT_NODE_BASE + i;
+        }
+    }
+
+    type = x86_64_vfs_liamfs_node_type(path);
+    if (type == 0U) {
+        return X86_64_VFS_NO_NODE;
+    }
+    return x86_64_vfs_persistent_cache_node(path, type);
 }
 
 static u32 x86_64_vfs_ram_find_node(const char *path)
@@ -366,7 +486,11 @@ static u32 x86_64_vfs_find_normalized_node(const char *normalized)
     if (static_index != X86_64_VFS_NO_NODE) {
         return static_index;
     }
-    return x86_64_vfs_ram_find_node(normalized);
+    u32 ram_index = x86_64_vfs_ram_find_node(normalized);
+    if (ram_index != X86_64_VFS_NO_NODE) {
+        return ram_index;
+    }
+    return x86_64_vfs_persistent_find_node(normalized);
 }
 
 static u32 x86_64_vfs_find_node(const char *path)
@@ -383,6 +507,9 @@ static u32 x86_64_vfs_node_type(u32 index)
     if (index < X86_64_VFS_STATIC_NODE_COUNT) {
         return x86_64_vfs_nodes[index].type;
     }
+    if (x86_64_vfs_is_persistent_index(index) != 0U) {
+        return x86_64_vfs_persistent_nodes[index - X86_64_VFS_PERSISTENT_NODE_BASE].type;
+    }
     if (x86_64_vfs_is_ram_index(index) != 0U) {
         return x86_64_vfs_ram_nodes[index - X86_64_VFS_RAM_NODE_BASE].type;
     }
@@ -393,6 +520,9 @@ static const char *x86_64_vfs_node_path(u32 index)
 {
     if (index < X86_64_VFS_STATIC_NODE_COUNT) {
         return x86_64_vfs_nodes[index].path;
+    }
+    if (x86_64_vfs_is_persistent_index(index) != 0U) {
+        return x86_64_vfs_persistent_nodes[index - X86_64_VFS_PERSISTENT_NODE_BASE].path;
     }
     if (x86_64_vfs_is_ram_index(index) != 0U) {
         return x86_64_vfs_ram_nodes[index - X86_64_VFS_RAM_NODE_BASE].path;
@@ -409,7 +539,9 @@ static u32 x86_64_vfs_is_session_node(u32 index)
 static u32 x86_64_vfs_is_persistent_node(u32 index)
 {
     const char *path = x86_64_vfs_node_path(index);
-    return (path != (const char *)0 && x86_64_vfs_path_equals(path, "/etc/liam.conf") != 0U) ? 1U : 0U;
+    return (path != (const char *)0 &&
+            (x86_64_vfs_path_equals(path, "/etc/liam.conf") != 0U ||
+             x86_64_vfs_is_persistent_index(index) != 0U)) ? 1U : 0U;
 }
 
 static u32 x86_64_vfs_directory_empty(const char *directory)
@@ -446,6 +578,41 @@ static u32 x86_64_vfs_parent_ready(const char *normalized)
     u32 parent_index = x86_64_vfs_find_normalized_node(parent);
     return (parent_index != X86_64_VFS_NO_NODE &&
             x86_64_vfs_node_type(parent_index) == X86_64_VFS_NODE_DIRECTORY) ? 1U : 0U;
+}
+
+static u64 x86_64_vfs_create_persistent_node(const char *normalized, u32 type, u32 *index_out)
+{
+    char liamfs_path[X86_64_VFS_PATH_MAX_BYTES];
+    if (x86_64_vfs_is_home_path(normalized) == 0U ||
+        x86_64_vfs_path_equals(normalized, "/home") != 0U ||
+        x86_64_vfs_find_normalized_node(normalized) != X86_64_VFS_NO_NODE ||
+        x86_64_vfs_parent_ready(normalized) == 0U ||
+        x86_64_vfs_persistent_path_to_liamfs(normalized, liamfs_path) == 0U) {
+        return X86_64_VFS_RET_EINVAL;
+    }
+
+    u32 index = x86_64_vfs_persistent_cache_node(normalized, type);
+    if (index == X86_64_VFS_NO_NODE) {
+        return X86_64_VFS_RET_ENOSPC;
+    }
+
+    if (x86_64_liamfs_ensure_directory("home") == 0U) {
+        x86_64_vfs_uncache_persistent_node(normalized);
+        return X86_64_VFS_RET_EINVAL;
+    }
+
+    u32 created = (type == X86_64_VFS_NODE_DIRECTORY) ?
+        x86_64_liamfs_create_directory(liamfs_path) :
+        x86_64_liamfs_create_file(liamfs_path);
+    if (created == 0U) {
+        x86_64_vfs_uncache_persistent_node(normalized);
+        return X86_64_VFS_RET_EINVAL;
+    }
+
+    if (index_out != (u32 *)0) {
+        *index_out = index;
+    }
+    return X86_64_VFS_RET_OK;
 }
 
 static u64 x86_64_vfs_create_ram_node(const char *normalized, u32 type, u32 *index_out)
@@ -524,6 +691,18 @@ static u64 x86_64_vfs_build_directory_listing(const char *directory)
         offset = x86_64_vfs_append_listing(x86_64_vfs_dir_listing, offset, "session.txt\n");
     }
 
+    for (u32 i = 0U; i < X86_64_VFS_PERSISTENT_NODE_COUNT; ++i) {
+        if (x86_64_vfs_persistent_nodes[i].used == 0U) {
+            continue;
+        }
+        if (x86_64_vfs_is_immediate_child(directory, x86_64_vfs_persistent_nodes[i].path) == 0U) {
+            continue;
+        }
+        offset = x86_64_vfs_append_listing(x86_64_vfs_dir_listing, offset,
+                                           x86_64_vfs_basename(x86_64_vfs_persistent_nodes[i].path));
+        offset = x86_64_vfs_append_listing(x86_64_vfs_dir_listing, offset, "\n");
+    }
+
     for (u32 i = 0U; i < X86_64_VFS_RAM_NODE_COUNT; ++i) {
         if (x86_64_vfs_ram_nodes[i].used == 0U) {
             continue;
@@ -593,8 +772,10 @@ static u64 x86_64_vfs_node_size_by_index(u32 index)
 {
     if (index < X86_64_VFS_STATIC_NODE_COUNT) {
         if (x86_64_vfs_is_persistent_node(index) != 0U) {
+            char liamfs_path[X86_64_VFS_PATH_MAX_BYTES];
             u32 persistent_size = 0U;
-            if (x86_64_liamfs_file_size("etc/liam.conf", &persistent_size) == 0U) {
+            if (x86_64_vfs_persistent_path_to_liamfs(x86_64_vfs_nodes[index].path, liamfs_path) == 0U ||
+                x86_64_liamfs_file_size(liamfs_path, &persistent_size) == 0U) {
                 return 0ULL;
             }
             return (u64)persistent_size;
@@ -612,6 +793,21 @@ static u64 x86_64_vfs_node_size_by_index(u32 index)
         return x86_64_vfs_nodes[index].size;
     }
 
+    if (x86_64_vfs_is_persistent_index(index) != 0U) {
+        struct x86_64_vfs_persistent_node *node =
+            &x86_64_vfs_persistent_nodes[index - X86_64_VFS_PERSISTENT_NODE_BASE];
+        if (node->type == X86_64_VFS_NODE_DIRECTORY) {
+            return x86_64_vfs_build_directory_listing(node->path);
+        }
+        char liamfs_path[X86_64_VFS_PATH_MAX_BYTES];
+        u32 persistent_size = 0U;
+        if (x86_64_vfs_persistent_path_to_liamfs(node->path, liamfs_path) == 0U ||
+            x86_64_liamfs_file_size(liamfs_path, &persistent_size) == 0U) {
+            return 0ULL;
+        }
+        return (u64)persistent_size;
+    }
+
     if (x86_64_vfs_is_ram_index(index) != 0U) {
         struct x86_64_vfs_ram_node *node = &x86_64_vfs_ram_nodes[index - X86_64_VFS_RAM_NODE_BASE];
         if (node->type == X86_64_VFS_NODE_DIRECTORY) {
@@ -627,10 +823,12 @@ static const u8 *x86_64_vfs_node_data_by_index(u32 index)
 {
     if (index < X86_64_VFS_STATIC_NODE_COUNT) {
         if (x86_64_vfs_is_persistent_node(index) != 0U) {
+            char liamfs_path[X86_64_VFS_PATH_MAX_BYTES];
             u32 persistent_size = 0U;
-            if (x86_64_liamfs_file_size("etc/liam.conf", &persistent_size) == 0U ||
+            if (x86_64_vfs_persistent_path_to_liamfs(x86_64_vfs_nodes[index].path, liamfs_path) == 0U ||
+                x86_64_liamfs_file_size(liamfs_path, &persistent_size) == 0U ||
                 persistent_size > X86_64_VFS_RAM_FILE_BYTES ||
-                x86_64_liamfs_read_file("etc/liam.conf", x86_64_vfs_persistent_storage,
+                x86_64_liamfs_read_file(liamfs_path, x86_64_vfs_persistent_storage,
                                         X86_64_VFS_RAM_FILE_BYTES, &persistent_size) == 0U) {
                 return (const u8 *)0;
             }
@@ -645,6 +843,25 @@ static const u8 *x86_64_vfs_node_data_by_index(u32 index)
             return (const u8 *)x86_64_vfs_dir_listing;
         }
         return x86_64_vfs_nodes[index].data;
+    }
+
+    if (x86_64_vfs_is_persistent_index(index) != 0U) {
+        struct x86_64_vfs_persistent_node *node =
+            &x86_64_vfs_persistent_nodes[index - X86_64_VFS_PERSISTENT_NODE_BASE];
+        if (node->type == X86_64_VFS_NODE_DIRECTORY) {
+            (void)x86_64_vfs_build_directory_listing(node->path);
+            return (const u8 *)x86_64_vfs_dir_listing;
+        }
+        char liamfs_path[X86_64_VFS_PATH_MAX_BYTES];
+        u32 persistent_size = 0U;
+        if (x86_64_vfs_persistent_path_to_liamfs(node->path, liamfs_path) == 0U ||
+            x86_64_liamfs_file_size(liamfs_path, &persistent_size) == 0U ||
+            persistent_size > X86_64_VFS_RAM_FILE_BYTES ||
+            x86_64_liamfs_read_file(liamfs_path, x86_64_vfs_persistent_storage,
+                                    X86_64_VFS_RAM_FILE_BYTES, &persistent_size) == 0U) {
+            return (const u8 *)0;
+        }
+        return x86_64_vfs_persistent_storage;
     }
 
     if (x86_64_vfs_is_ram_index(index) != 0U) {
@@ -700,7 +917,9 @@ u64 x86_64_vfs_open(struct x86_64_vfs_state *state, const char *path, u64 flags)
         if ((flags & X86_64_VFS_OPEN_CREATE) == 0ULL) {
             return X86_64_VFS_RET_ENOENT;
         }
-        u64 create_result = x86_64_vfs_create_ram_node(normalized, X86_64_VFS_NODE_FILE, &node_index);
+        u64 create_result = (x86_64_vfs_is_home_path(normalized) != 0U) ?
+            x86_64_vfs_create_persistent_node(normalized, X86_64_VFS_NODE_FILE, &node_index) :
+            x86_64_vfs_create_ram_node(normalized, X86_64_VFS_NODE_FILE, &node_index);
         if (create_result != X86_64_VFS_RET_OK) {
             return create_result;
         }
@@ -720,7 +939,11 @@ u64 x86_64_vfs_open(struct x86_64_vfs_state *state, const char *path, u64 flags)
         if (x86_64_vfs_is_session_node(node_index) != 0U) {
             x86_64_vfs_session_storage_size = 0ULL;
         } else if (x86_64_vfs_is_persistent_node(node_index) != 0U) {
-            if (x86_64_liamfs_write_file("etc/liam.conf", "", 0U) == 0U) {
+            char liamfs_path[X86_64_VFS_PATH_MAX_BYTES];
+            const char *node_path = x86_64_vfs_node_path(node_index);
+            if (node_path == (const char *)0 ||
+                x86_64_vfs_persistent_path_to_liamfs(node_path, liamfs_path) == 0U ||
+                x86_64_liamfs_write_file(liamfs_path, "", 0U) == 0U) {
                 return X86_64_VFS_RET_EINVAL;
             }
         } else if (x86_64_vfs_is_ram_index(node_index) != 0U) {
@@ -787,8 +1010,12 @@ u64 x86_64_vfs_write(struct x86_64_vfs_state *state, u64 fd, const char *buffer,
     }
 
     if (x86_64_vfs_is_persistent_node(node_index) != 0U) {
+        char liamfs_path[X86_64_VFS_PATH_MAX_BYTES];
+        const char *node_path = x86_64_vfs_node_path(node_index);
         u32 current_size = 0U;
-        if (x86_64_liamfs_file_size("etc/liam.conf", &current_size) == 0U ||
+        if (node_path == (const char *)0 ||
+            x86_64_vfs_persistent_path_to_liamfs(node_path, liamfs_path) == 0U ||
+            x86_64_liamfs_file_size(liamfs_path, &current_size) == 0U ||
             current_size > X86_64_VFS_RAM_FILE_BYTES) {
             return X86_64_VFS_RET_EBADF;
         }
@@ -797,7 +1024,7 @@ u64 x86_64_vfs_write(struct x86_64_vfs_state *state, u64 fd, const char *buffer,
             x86_64_vfs_persistent_storage[i] = 0U;
         }
         if (current_size != 0U &&
-            x86_64_liamfs_read_file("etc/liam.conf", x86_64_vfs_persistent_storage,
+            x86_64_liamfs_read_file(liamfs_path, x86_64_vfs_persistent_storage,
                                     X86_64_VFS_RAM_FILE_BYTES, &current_size) == 0U) {
             return X86_64_VFS_RET_EBADF;
         }
@@ -815,7 +1042,7 @@ u64 x86_64_vfs_write(struct x86_64_vfs_state *state, u64 fd, const char *buffer,
         if (new_size < (u64)current_size) {
             new_size = (u64)current_size;
         }
-        if (x86_64_liamfs_write_file("etc/liam.conf", x86_64_vfs_persistent_storage, (u32)new_size) == 0U) {
+        if (x86_64_liamfs_write_file(liamfs_path, x86_64_vfs_persistent_storage, (u32)new_size) == 0U) {
             return X86_64_VFS_RET_EBADF;
         }
         state->fd_offset[slot] = offset + bytes;
@@ -902,7 +1129,9 @@ u64 x86_64_vfs_mkdir(struct x86_64_vfs_state *state, const char *path)
     if (x86_64_vfs_normalize_path(path, normalized) == 0U) {
         return X86_64_VFS_RET_EINVAL;
     }
-    return x86_64_vfs_create_ram_node(normalized, X86_64_VFS_NODE_DIRECTORY, (u32 *)0);
+    return (x86_64_vfs_is_home_path(normalized) != 0U) ?
+        x86_64_vfs_create_persistent_node(normalized, X86_64_VFS_NODE_DIRECTORY, (u32 *)0) :
+        x86_64_vfs_create_ram_node(normalized, X86_64_VFS_NODE_DIRECTORY, (u32 *)0);
 }
 
 u64 x86_64_vfs_unlink(struct x86_64_vfs_state *state, const char *path)
@@ -917,6 +1146,18 @@ u64 x86_64_vfs_unlink(struct x86_64_vfs_state *state, const char *path)
     u32 node_index = x86_64_vfs_find_normalized_node(normalized);
     if (node_index == X86_64_VFS_NO_NODE) {
         return X86_64_VFS_RET_ENOENT;
+    }
+    if (x86_64_vfs_is_persistent_index(node_index) != 0U) {
+        char liamfs_path[X86_64_VFS_PATH_MAX_BYTES];
+        u32 type = x86_64_vfs_node_type(node_index);
+        if (x86_64_vfs_persistent_path_to_liamfs(normalized, liamfs_path) == 0U) {
+            return X86_64_VFS_RET_EINVAL;
+        }
+        if (x86_64_liamfs_delete(liamfs_path) == 0U) {
+            return (type == X86_64_VFS_NODE_DIRECTORY) ? X86_64_VFS_RET_ENOTEMPTY : X86_64_VFS_RET_EINVAL;
+        }
+        x86_64_vfs_uncache_persistent_node(normalized);
+        return X86_64_VFS_RET_OK;
     }
     if (x86_64_vfs_is_ram_index(node_index) == 0U) {
         return X86_64_VFS_RET_EINVAL;
@@ -953,6 +1194,11 @@ u64 x86_64_vfs_resolve(const struct x86_64_vfs_state *state, const char *path,
 u32 x86_64_vfs_file_count(void)
 {
     u32 count = X86_64_VFS_STATIC_NODE_COUNT;
+    for (u32 i = 0U; i < X86_64_VFS_PERSISTENT_NODE_COUNT; ++i) {
+        if (x86_64_vfs_persistent_nodes[i].used != 0U) {
+            count += 1U;
+        }
+    }
     for (u32 i = 0U; i < X86_64_VFS_RAM_NODE_COUNT; ++i) {
         if (x86_64_vfs_ram_nodes[i].used != 0U) {
             count += 1U;
@@ -999,6 +1245,10 @@ u32 x86_64_vfs_ready(const struct x86_64_vfs_state *state)
 
     if (x86_64_vfs_type(&probe, "/etc/desktop.conf", &type) != X86_64_VFS_RET_OK ||
         type != X86_64_VFS_NODE_FILE) {
+        return 0U;
+    }
+    if (x86_64_vfs_type(&probe, "/home", &type) != X86_64_VFS_RET_OK ||
+        type != X86_64_VFS_NODE_DIRECTORY) {
         return 0U;
     }
     if (x86_64_vfs_type(&probe, "/usr/share", &type) != X86_64_VFS_RET_OK ||
@@ -1115,6 +1365,7 @@ u32 x86_64_vfs_persistent_storage_ready(void)
     struct x86_64_vfs_state probe;
     char buffer[20];
     u64 fd;
+    const char home_value[] = "persistent home\n";
 
     x86_64_vfs_init(&probe);
     fd = x86_64_vfs_open(&probe, "/etc/liam.conf", X86_64_VFS_OPEN_READ);
@@ -1127,5 +1378,49 @@ u32 x86_64_vfs_persistent_storage_ready(void)
         buffer[6] != 'e' || buffer[7] != '.' || buffer[8] != 'p') {
         return 0U;
     }
-    return (x86_64_vfs_close(&probe, fd) == X86_64_VFS_RET_OK) ? 1U : 0U;
+    if (x86_64_vfs_close(&probe, fd) != X86_64_VFS_RET_OK) {
+        return 0U;
+    }
+
+    (void)x86_64_vfs_unlink(&probe, "/home/liam/notes.txt");
+    (void)x86_64_vfs_unlink(&probe, "/home/liam");
+    if (x86_64_vfs_mkdir(&probe, "/home/liam") != X86_64_VFS_RET_OK) {
+        return 0U;
+    }
+    fd = x86_64_vfs_open(&probe, "/home/liam/notes.txt",
+                         X86_64_VFS_OPEN_WRITE | X86_64_VFS_OPEN_CREATE | X86_64_VFS_OPEN_TRUNCATE);
+    if (fd < X86_64_VFS_FD_BASE) {
+        return 0U;
+    }
+    if (x86_64_vfs_write(&probe, fd, home_value, sizeof(home_value) - 1ULL) != sizeof(home_value) - 1ULL) {
+        return 0U;
+    }
+    if (x86_64_vfs_close(&probe, fd) != X86_64_VFS_RET_OK) {
+        return 0U;
+    }
+    if (x86_64_vfs_unlink(&probe, "/home/liam") != X86_64_VFS_RET_ENOTEMPTY) {
+        return 0U;
+    }
+    fd = x86_64_vfs_open(&probe, "/home/liam/notes.txt", X86_64_VFS_OPEN_READ);
+    if (fd < X86_64_VFS_FD_BASE) {
+        return 0U;
+    }
+    if (x86_64_vfs_read(&probe, fd, buffer, 16ULL) != 16ULL ||
+        buffer[0] != 'p' || buffer[1] != 'e' || buffer[2] != 'r' ||
+        buffer[3] != 's' || buffer[4] != 'i' || buffer[5] != 's' ||
+        buffer[6] != 't' || buffer[7] != 'e' || buffer[8] != 'n' ||
+        buffer[9] != 't') {
+        return 0U;
+    }
+    if (x86_64_vfs_close(&probe, fd) != X86_64_VFS_RET_OK) {
+        return 0U;
+    }
+    if (x86_64_vfs_unlink(&probe, "/home/liam/notes.txt") != X86_64_VFS_RET_OK) {
+        return 0U;
+    }
+    if (x86_64_vfs_unlink(&probe, "/home/liam") != X86_64_VFS_RET_OK) {
+        return 0U;
+    }
+
+    return 1U;
 }
