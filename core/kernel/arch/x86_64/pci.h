@@ -26,10 +26,23 @@ struct x86_64_pci_state {
     u32 storage_controllers;
     u32 ahci_controllers;
     u32 nvme_controllers;
+    u32 serial_bus_controllers;
+    u32 usb_controllers;
+    u32 usb_uhci_controllers;
+    u32 usb_ohci_controllers;
+    u32 usb_ehci_controllers;
+    u32 usb_xhci_controllers;
     u32 first_ahci_found;
     u32 first_nvme_found;
+    u32 first_usb_found;
+    u32 first_xhci_found;
+    u32 usb_hid_foundation_ready;
+    u32 usb_hid_boot_keyboard_ready;
+    u32 usb_hid_boot_mouse_ready;
     struct x86_64_pci_device_ref first_ahci;
     struct x86_64_pci_device_ref first_nvme;
+    struct x86_64_pci_device_ref first_usb;
+    struct x86_64_pci_device_ref first_xhci;
 };
 
 void x86_64_pci_scan(struct x86_64_pci_state *state);
