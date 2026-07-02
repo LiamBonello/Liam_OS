@@ -142,7 +142,11 @@ u32 x86_64_block_register_device(u32 id,
         block_state.write_supported = write_supported;
     }
 
-    block_state.driver_ready = 0U;
+    block_state.driver_ready =
+        ((block_state.online != 0U) &&
+         (block_state.devices_registered != 0U) &&
+         (block_state.sector_size == X86_64_BLOCK_SECTOR_SIZE) &&
+         ((block_state.read_ok != 0U) || (block_state.write_ok != 0U))) ? 1U : 0U;
 
     return 1U;
 }

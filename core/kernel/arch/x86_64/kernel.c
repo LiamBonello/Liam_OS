@@ -10,6 +10,7 @@
 #include "higher_half_probe.h"
 #include "idt.h"
 #include "liamfs.h"
+#include "nvme.h"
 #include "paging.h"
 #include "paging_builder.h"
 #include "paging_plan.h"
@@ -59,6 +60,10 @@ struct x86_64_ahci_block_context {
     const struct x86_64_storage_hw_state *storage;
 };
 
+struct x86_64_nvme_block_context {
+    struct x86_64_nvme_state *nvme;
+};
+
 static u8 block_smoke_sector[X86_64_BLOCK_SECTOR_SIZE];
 
 static u32 ahci_block_read_sector(void *context, u64 lba, void *buffer)
@@ -87,6 +92,75 @@ static u32 ahci_block_write_sector(void *context, u64 lba, const void *buffer)
                                     ahci_context->storage,
                                     lba,
                                     buffer);
+}
+
+static u32 nvme_block_read_sector(void *context, u64 lba, void *buffer)
+{
+    struct x86_64_nvme_block_context *nvme_context =
+        (struct x86_64_nvme_block_context *)context;
+    if (nvme_context == (struct x86_64_nvme_block_context *)0) {
+        return 0U;
+    }
+
+    return x86_64_nvme_read_sector(nvme_context->nvme, lba, buffer);
+}
+
+static u32 nvme_block_write_sector(void *context, u64 lba, const void *buffer)
+{
+    struct x86_64_nvme_block_context *nvme_context =
+        (struct x86_64_nvme_block_context *)context;
+    if (nvme_context == (struct x86_64_nvme_block_context *)0) {
+        return 0U;
+    }
+
+    return x86_64_nvme_write_sector(nvme_context->nvme, lba, buffer);
+}
+
+static void report_nvme_state(const struct x86_64_nvme_state *state)
+{
+    x86_64_serial_write_line("x86_64 NVMe probe online");
+    x86_64_serial_write_u32("NVMe initialized: ", state->initialized);
+    x86_64_serial_write_u32("NVMe controller found: ", state->controller_found);
+    x86_64_serial_write_u32("NVMe MMIO mapped: ", state->mmio_mapped);
+    x86_64_serial_write_u32("NVMe registers ready: ", state->registers_ready);
+    x86_64_serial_write_u32("NVMe controller ready before reset: ", state->controller_ready_before);
+    x86_64_serial_write_u32("NVMe admin queue entries: ", state->admin_queue_entries);
+    x86_64_serial_write_u32("NVMe IO queue entries: ", state->io_queue_entries);
+    x86_64_serial_write_hex64("NVMe admin SQ page: 0x", state->admin_sq_page);
+    x86_64_serial_write_hex64("NVMe admin CQ page: 0x", state->admin_cq_page);
+    x86_64_serial_write_hex64("NVMe IO SQ page: 0x", state->io_sq_page);
+    x86_64_serial_write_hex64("NVMe IO CQ page: 0x", state->io_cq_page);
+    x86_64_serial_write_hex64("NVMe identify page: 0x", state->identify_page);
+    x86_64_serial_write_hex64("NVMe DMA page: 0x", state->dma_page);
+    x86_64_serial_write_u32("NVMe queues allocated: ", state->queues_allocated);
+    x86_64_serial_write_u32("NVMe controller disabled: ", state->controller_disabled);
+    x86_64_serial_write_u32("NVMe interrupts masked: ", state->interrupts_masked);
+    x86_64_serial_write_u32("NVMe admin queues programmed: ", state->admin_queues_programmed);
+    x86_64_serial_write_u32("NVMe controller enabled: ", state->controller_enabled);
+    x86_64_serial_write_u32("NVMe admin queue ready: ", state->admin_queue_ready);
+    x86_64_serial_write_u32("NVMe identify controller issued: ", state->identify_controller_issued);
+    x86_64_serial_write_u32("NVMe identify controller completed: ", state->identify_controller_completed);
+    x86_64_serial_write_u32("NVMe identify namespace issued: ", state->identify_namespace_issued);
+    x86_64_serial_write_u32("NVMe identify namespace completed: ", state->identify_namespace_completed);
+    x86_64_serial_write_u32("NVMe namespace id: ", state->namespace_id);
+    x86_64_serial_write_hex64("NVMe namespace sectors: 0x", state->namespace_sectors);
+    x86_64_serial_write_u32("NVMe namespace block bytes: ", state->namespace_block_bytes);
+    x86_64_serial_write_u32("NVMe namespace ready: ", state->namespace_ready);
+    x86_64_serial_write_u32("NVMe IO completion queue created: ", state->io_completion_queue_created);
+    x86_64_serial_write_u32("NVMe IO submission queue created: ", state->io_submission_queue_created);
+    x86_64_serial_write_u32("NVMe IO queues ready: ", state->io_queues_ready);
+    x86_64_serial_write_u32("NVMe read command issued: ", state->read_command_issued);
+    x86_64_serial_write_u32("NVMe read command completed: ", state->read_command_completed);
+    x86_64_serial_write_u32("NVMe read sector ready: ", state->read_sector_ready);
+    x86_64_serial_write_u32("NVMe read error: ", state->read_error);
+    x86_64_serial_write_u32("NVMe write command issued: ", state->write_command_issued);
+    x86_64_serial_write_u32("NVMe write command completed: ", state->write_command_completed);
+    x86_64_serial_write_u32("NVMe write sector ready: ", state->write_sector_ready);
+    x86_64_serial_write_u32("NVMe write error: ", state->write_error);
+    x86_64_serial_write_u32("NVMe write readback ready: ", state->write_readback_ready);
+    x86_64_serial_write_u32("NVMe write pattern ok: ", state->write_pattern_ok);
+    x86_64_serial_write_u32("NVMe block device registered: ", state->block_device_registered);
+    x86_64_serial_write_u32("NVMe driver ready: ", state->driver_ready);
 }
 
 static void report_block_state(const struct x86_64_block_state *state)
@@ -691,6 +765,8 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
 {
     struct x86_64_ahci_state ahci_state;
     struct x86_64_ahci_block_context ahci_block_context;
+    struct x86_64_nvme_state nvme_state;
+    struct x86_64_nvme_block_context nvme_block_context;
     struct x86_64_block_state block_state;
     struct x86_64_boot_context context;
     struct x86_64_cpuid_state cpuid_state;
@@ -728,6 +804,7 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     x86_64_paging_builder_activate(&paging_activation, &paging_builder);
     x86_64_storage_hw_apply_ahci_mapping(&storage_hw_state, &paging_builder);
     x86_64_ahci_probe(&ahci_state, &storage_hw_state);
+    x86_64_nvme_probe(&nvme_state, &storage_hw_state);
     x86_64_block_init(&block_state);
     ahci_block_context.ahci = &ahci_state;
     ahci_block_context.storage = &storage_hw_state;
@@ -740,6 +817,16 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
                                            ahci_block_write_sector);
         (void)x86_64_block_read_sector(0U, 0ULL, block_smoke_sector);
         (void)x86_64_block_read_sector(0U, 0ULL, block_smoke_sector);
+    }
+    nvme_block_context.nvme = &nvme_state;
+    if (nvme_state.driver_ready != 0U) {
+        nvme_state.block_device_registered =
+            x86_64_block_register_device(1U,
+                                         X86_64_BLOCK_SECTOR_SIZE,
+                                         1U,
+                                         &nvme_block_context,
+                                         nvme_block_read_sector,
+                                         nvme_block_write_sector);
     }
     block_state = *x86_64_block_get_state();
     storage_hw_state.block_driver_ready = block_state.driver_ready;
@@ -782,6 +869,7 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     report_pci_state(&pci_state);
     report_storage_hw_state(&storage_hw_state);
     report_ahci_state(&ahci_state);
+    report_nvme_state(&nvme_state);
     report_block_state(&block_state);
     report_liamfs_state(&liamfs_state);
     x86_64_user_mode_start_init(&user_mode_state, &paging_builder, 1U);
