@@ -429,12 +429,9 @@ static void issue_dma_ext_command(struct x86_64_ahci_state *state,
 
     port_regs->ci = 1U;
     if (is_write != 0U) {
-        state->write_command_issued = ((port_regs->ci & 1U) != 0U) ? 1U : 0U;
+        state->write_command_issued = 1U;
     } else {
-        state->read_command_issued = ((port_regs->ci & 1U) != 0U) ? 1U : 0U;
-    }
-    if (((is_write != 0U) ? state->write_command_issued : state->read_command_issued) == 0U) {
-        return;
+        state->read_command_issued = 1U;
     }
 
     for (u32 i = 0U; i < X86_64_AHCI_COMMAND_SPIN_LIMIT; ++i) {
@@ -576,8 +573,7 @@ u32 x86_64_ahci_write_sector(struct x86_64_ahci_state *state,
     if ((state == (struct x86_64_ahci_state *)0) ||
         (storage == (const struct x86_64_storage_hw_state *)0) ||
         (buffer == (const void *)0) ||
-        (state->command_engine_ready == 0U) ||
-        (state->write_pattern_ok == 0U)) {
+        (state->command_engine_ready == 0U)) {
         return 0U;
     }
 
