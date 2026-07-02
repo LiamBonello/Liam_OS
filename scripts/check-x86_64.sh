@@ -79,6 +79,9 @@ timeout 220s sh -c '
     -device qemu-xhci,id=xhci \
     -device usb-kbd,bus=xhci.0 \
     -device usb-mouse,bus=xhci.0 \
+    -audiodev none,id=audio0 \
+    -device intel-hda,id=hda \
+    -device hda-duplex,audiodev=audio0 \
     -netdev user,id=net0 \
     -device e1000,netdev=net0 \
     -device ich9-ahci,id=ahci \
@@ -213,6 +216,34 @@ require_marker "USB HID xHCI ready: 1"
 require_marker "USB HID boot keyboard path ready: 1"
 require_marker "USB HID boot mouse path ready: 1"
 require_marker "USB HID driver foundation ready: 1"
+require_marker "x86_64 audio foundation online"
+require_marker "Audio PCI ready: 1"
+require_marker "Audio controllers: 1"
+require_marker "Audio HDA controller found: 1"
+require_marker "Audio HDA vendor: 0x"
+require_marker "Audio HDA device id: 0x"
+require_marker "Audio HDA BAR0 raw: 0x"
+require_marker "Audio HDA BAR0 memory: 1"
+require_marker "Audio HDA MMIO base: 0x"
+require_marker "Audio HDA MMIO virtual: 0x"
+require_marker "Audio HDA memory space enabled: 1"
+require_marker "Audio HDA bus master enabled: 1"
+require_marker "Audio HDA MMIO BAR ready: 1"
+require_marker "Audio HDA MMIO mapped: 1"
+require_marker "Audio HDA registers read: 1"
+require_marker "Audio HDA GCAP: 0x"
+require_marker "Audio HDA version major: "
+require_marker "Audio HDA version minor: "
+require_marker "Audio HDA output payload: "
+require_marker "Audio HDA input payload: "
+require_marker "Audio HDA GCTL: 0x"
+require_marker "Audio HDA STATESTS: 0x"
+require_marker "Audio HDA INTCTL: 0x"
+require_marker "Audio HDA INTSTS: 0x"
+require_marker "Audio HDA CORB size register: "
+require_marker "Audio HDA RIRB size register: "
+require_marker "Audio HDA codec status known: 1"
+require_marker "Audio driver foundation ready: 1"
 require_marker "x86_64 storage hardware inventory online"
 require_marker "Storage hardware initialized: 1"
 require_marker "Storage PCI ready: 1"
