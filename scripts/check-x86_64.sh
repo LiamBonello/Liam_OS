@@ -37,10 +37,6 @@ timeout 220s sh -c '
     sleep 2
     printf "deskcheck\n"
     sleep 10
-    printf "exec /bin/inputd\n"
-    sleep 4
-    printf "wait\n"
-    sleep 2
     printf "exec /bin/storaged\n"
     sleep 6
     printf "wait\n"
@@ -71,6 +67,8 @@ timeout 220s sh -c '
     sleep 5
     printf "exec /bin/sessiond\n"
     sleep 8
+    printf "exec /bin/inputd\n"
+    sleep 5
   } | qemu-system-x86_64 \
     -display none \
     -monitor none \
