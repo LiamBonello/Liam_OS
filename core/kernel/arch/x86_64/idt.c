@@ -22,7 +22,18 @@
 #define X86_64_PIT_BASE_FREQUENCY 1193182U
 #define X86_64_PIT_MODE_RATE_GENERATOR 0x36U
 #define X86_64_KEYBOARD_DATA_PORT 0x60U
+#define X86_64_KEYBOARD_STATUS_PORT 0x64U
+#define X86_64_KEYBOARD_COMMAND_PORT 0x64U
 #define X86_64_KEYBOARD_BUFFER_CAPACITY 128U
+#define X86_64_PS2_STATUS_OUTPUT_FULL 0x01U
+#define X86_64_PS2_STATUS_INPUT_FULL 0x02U
+#define X86_64_PS2_COMMAND_ENABLE_AUX 0xA8U
+#define X86_64_PS2_COMMAND_WRITE_MOUSE 0xD4U
+#define X86_64_PS2_MOUSE_SET_DEFAULTS 0xF6U
+#define X86_64_PS2_MOUSE_ENABLE_DATA 0xF4U
+#define X86_64_PS2_ACK 0xFAU
+#define X86_64_PS2_TIMEOUT 100000U
+#define X86_64_MOUSE_PACKET_SIZE 3U
 #define X86_64_SCANCODE_LEFT_SHIFT_PRESS 0x2AU
 #define X86_64_SCANCODE_RIGHT_SHIFT_PRESS 0x36U
 #define X86_64_SCANCODE_LEFT_SHIFT_RELEASE 0xAAU
@@ -63,7 +74,9 @@ static u32 irq_self_test_active;
 static volatile u32 timer_ticks;
 static struct x86_64_timer_state timer_state;
 static struct x86_64_keyboard_state keyboard_state;
+static struct x86_64_mouse_state mouse_state;
 static char keyboard_buffer[X86_64_KEYBOARD_BUFFER_CAPACITY];
+static u8 mouse_packet[X86_64_MOUSE_PACKET_SIZE];
 static u32 keyboard_buffer_head;
 static u32 keyboard_buffer_tail;
 static u32 keyboard_buffer_count;
@@ -245,6 +258,80 @@ static u32 count_irq_gates(void)
     return gates;
 }
 
+static u32 ps2_wait_input_clear(void)
+{
+    for (u32 i = 0U; i < X86_64_PS2_TIMEOUT; ++i) {
+        if ((inb(X86_64_KEYBOARD_STATUS_PORT) & X86_64_PS2_STATUS_INPUT_FULL) == 0U) {
+            return 1U;
+        }
+        io_wait();
+    }
+
+    return 0U;
+}
+
+static u32 ps2_wait_output_full(void)
+{
+    for (u32 i = 0U; i < X86_64_PS2_TIMEOUT; ++i) {
+        if ((inb(X86_64_KEYBOARD_STATUS_PORT) & X86_64_PS2_STATUS_OUTPUT_FULL) != 0U) {
+            return 1U;
+        }
+        io_wait();
+    }
+
+    return 0U;
+}
+
+static u32 ps2_write_command(u8 command)
+{
+    if (ps2_wait_input_clear() == 0U) {
+        return 0U;
+    }
+
+    outb(X86_64_KEYBOARD_COMMAND_PORT, command);
+    return 1U;
+}
+
+static u32 ps2_write_data(u8 value)
+{
+    if (ps2_wait_input_clear() == 0U) {
+        return 0U;
+    }
+
+    outb(X86_64_KEYBOARD_DATA_PORT, value);
+    return 1U;
+}
+
+static u32 ps2_write_mouse(u8 value)
+{
+    mouse_state.command_attempts += 1U;
+
+    if (ps2_write_command(X86_64_PS2_COMMAND_WRITE_MOUSE) == 0U ||
+        ps2_write_data(value) == 0U) {
+        mouse_state.command_failures += 1U;
+        return 0U;
+    }
+
+    return 1U;
+}
+
+static u32 ps2_mouse_expect_ack(void)
+{
+    if (ps2_wait_output_full() == 0U) {
+        mouse_state.command_failures += 1U;
+        return 0U;
+    }
+
+    u8 value = inb(X86_64_KEYBOARD_DATA_PORT);
+    if (value == X86_64_PS2_ACK) {
+        mouse_state.command_acks += 1U;
+        return 1U;
+    }
+
+    mouse_state.command_failures += 1U;
+    return 0U;
+}
+
 static void remap_and_mask_legacy_pic(void)
 {
     outb(X86_64_PIC1_COMMAND, X86_64_ICW1_INIT | X86_64_ICW1_ICW4);
@@ -291,6 +378,21 @@ static void unmask_irq1(void)
     mask = (u8)(mask & ~2U);
     outb(X86_64_PIC1_DATA, mask);
     keyboard_state.irq1_unmasked = ((inb(X86_64_PIC1_DATA) & 2U) == 0U) ? 1U : 0U;
+}
+
+static void unmask_irq12(void)
+{
+    u8 master_mask = inb(X86_64_PIC1_DATA);
+    u8 slave_mask = inb(X86_64_PIC2_DATA);
+
+    master_mask = (u8)(master_mask & ~4U);
+    slave_mask = (u8)(slave_mask & ~16U);
+    outb(X86_64_PIC1_DATA, master_mask);
+    outb(X86_64_PIC2_DATA, slave_mask);
+
+    mouse_state.irq12_unmasked =
+        (((inb(X86_64_PIC1_DATA) & 4U) == 0U) &&
+         ((inb(X86_64_PIC2_DATA) & 16U) == 0U)) ? 1U : 0U;
 }
 
 static void send_pic_eoi(u64 vector)
@@ -453,6 +555,48 @@ static u32 keyboard_handle_irq(u64 vector)
     return 1U;
 }
 
+static s32 mouse_sign_extend_delta(u8 value, u32 negative)
+{
+    if (negative != 0U) {
+        return (s32)value - 256;
+    }
+
+    return (s32)value;
+}
+
+static u32 mouse_handle_irq(u64 vector)
+{
+    if (vector != X86_64_IRQ_MOUSE_VECTOR) {
+        return 0U;
+    }
+
+    u8 value = inb(X86_64_KEYBOARD_DATA_PORT);
+    mouse_state.bytes_seen += 1U;
+
+    if (mouse_state.packet_index == 0U && (value & 0x08U) == 0U) {
+        return 1U;
+    }
+
+    mouse_packet[mouse_state.packet_index++] = value;
+    if (mouse_state.packet_index < X86_64_MOUSE_PACKET_SIZE) {
+        return 1U;
+    }
+
+    u8 flags = mouse_packet[0];
+    mouse_state.packet_index = 0U;
+    mouse_state.packets_seen += 1U;
+    mouse_state.buttons = (u32)(flags & 0x07U);
+    mouse_state.last_flags = flags;
+    mouse_state.last_delta_x = mouse_sign_extend_delta(mouse_packet[1], (flags & 0x10U) != 0U);
+    mouse_state.last_delta_y = mouse_sign_extend_delta(mouse_packet[2], (flags & 0x20U) != 0U);
+    input_event_push(X86_64_INPUT_EVENT_TYPE_MOUSE,
+                     mouse_state.buttons,
+                     ((u32)mouse_packet[1] << 8U) | (u32)mouse_packet[2],
+                     flags);
+
+    return 1U;
+}
+
 static void run_irq_self_test(void)
 {
     u32 before = irq_delivery_count;
@@ -521,6 +665,7 @@ void x86_64_idt_init(void)
     x86_64_timer_initialize(X86_64_PIT_DEFAULT_FREQUENCY_HZ);
     x86_64_timer_wait_for_ticks(3U);
     x86_64_keyboard_initialize();
+    x86_64_mouse_initialize();
 }
 
 void x86_64_idt_get_state(struct x86_64_idt_state *state)
@@ -547,6 +692,7 @@ void x86_64_idt_get_state(struct x86_64_idt_state *state)
     state->irq_vector_count = X86_64_IRQ_VECTOR_COUNT;
     state->irq_pit_vector = X86_64_IRQ_PIT_VECTOR;
     state->irq_keyboard_vector = X86_64_IRQ_KEYBOARD_VECTOR;
+    state->irq_mouse_vector = X86_64_IRQ_MOUSE_VECTOR;
     state->irq_gates_ok = irq_gates_ok;
     state->legacy_pic_remapped = legacy_pic_remapped;
     state->legacy_pic_all_masked = legacy_pic_all_masked;
@@ -675,6 +821,65 @@ void x86_64_keyboard_get_state(struct x86_64_keyboard_state *state)
     *state = keyboard_state;
 }
 
+void x86_64_mouse_initialize(void)
+{
+    mouse_state.initialized = 1U;
+    mouse_state.controller_ready = 0U;
+    mouse_state.device_detected = 0U;
+    mouse_state.irq12_unmasked = 0U;
+    mouse_state.packet_size = X86_64_MOUSE_PACKET_SIZE;
+    mouse_state.packet_index = 0U;
+    mouse_state.bytes_seen = 0U;
+    mouse_state.packets_seen = 0U;
+    mouse_state.command_attempts = 0U;
+    mouse_state.command_acks = 0U;
+    mouse_state.command_failures = 0U;
+    mouse_state.buttons = 0U;
+    mouse_state.last_delta_x = 0;
+    mouse_state.last_delta_y = 0;
+    mouse_state.last_flags = 0U;
+    mouse_state.mouse_ok = 0U;
+    for (u32 i = 0U; i < X86_64_MOUSE_PACKET_SIZE; ++i) {
+        mouse_packet[i] = 0U;
+    }
+
+    mouse_state.controller_ready = ps2_write_command(X86_64_PS2_COMMAND_ENABLE_AUX);
+    if (mouse_state.controller_ready != 0U) {
+        if (ps2_write_mouse(X86_64_PS2_MOUSE_SET_DEFAULTS) != 0U && ps2_mouse_expect_ack() != 0U) {
+            mouse_state.device_detected = 1U;
+        }
+        if (ps2_write_mouse(X86_64_PS2_MOUSE_ENABLE_DATA) != 0U && ps2_mouse_expect_ack() != 0U) {
+            mouse_state.device_detected = 1U;
+        }
+    }
+
+    unmask_irq12();
+    mouse_state.mouse_ok = ((mouse_state.initialized != 0U) &&
+                            (mouse_state.controller_ready != 0U) &&
+                            (mouse_state.irq12_unmasked != 0U) &&
+                            (mouse_state.packet_size == X86_64_MOUSE_PACKET_SIZE)) ? 1U : 0U;
+
+    x86_64_serial_write_line("x86_64 PS/2 mouse service");
+    x86_64_serial_write_u32("PS2 mouse initialized: ", mouse_state.initialized);
+    x86_64_serial_write_u32("PS2 mouse controller ready: ", mouse_state.controller_ready);
+    x86_64_serial_write_u32("PS2 mouse device detected: ", mouse_state.device_detected);
+    x86_64_serial_write_u32("PS2 mouse IRQ12 unmasked: ", mouse_state.irq12_unmasked);
+    x86_64_serial_write_u32("PS2 mouse packet size: ", mouse_state.packet_size);
+    x86_64_serial_write_u32("PS2 mouse command attempts: ", mouse_state.command_attempts);
+    x86_64_serial_write_u32("PS2 mouse command acks: ", mouse_state.command_acks);
+    x86_64_serial_write_u32("PS2 mouse command failures: ", mouse_state.command_failures);
+    x86_64_serial_write_u32("PS2 mouse driver ready: ", mouse_state.mouse_ok);
+}
+
+void x86_64_mouse_get_state(struct x86_64_mouse_state *state)
+{
+    if (state == (struct x86_64_mouse_state *)0) {
+        return;
+    }
+
+    *state = mouse_state;
+}
+
 u64 x86_64_keyboard_read(char *buffer, u64 size)
 {
     if (buffer == (char *)0 || size == 0ULL || keyboard_state.initialized == 0U) {
@@ -775,6 +980,11 @@ void x86_64_irq_handler(u64 vector)
     }
 
     if (irq_self_test_active == 0U && keyboard_handle_irq(vector) != 0U) {
+        send_pic_eoi(vector);
+        return;
+    }
+
+    if (irq_self_test_active == 0U && mouse_handle_irq(vector) != 0U) {
         send_pic_eoi(vector);
         return;
     }
