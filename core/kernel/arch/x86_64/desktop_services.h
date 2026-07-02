@@ -12,6 +12,11 @@ struct x86_64_desktop_services_state {
     u32 scheduler_observed_ticks;
     u32 scheduler_observed_slices;
     u32 input_ready;
+    u32 input_keyboard_ready;
+    u32 input_mouse_ready;
+    u32 input_mouse_detected;
+    u32 input_mouse_packets;
+    u32 input_mouse_buttons;
     u32 input_buffer_capacity;
     u32 input_buffered_chars;
     u32 input_event_capacity;
