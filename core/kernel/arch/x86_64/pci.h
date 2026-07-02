@@ -26,6 +26,14 @@ struct x86_64_pci_state {
     u32 storage_controllers;
     u32 ahci_controllers;
     u32 nvme_controllers;
+    u32 network_controllers;
+    u32 ethernet_controllers;
+    u32 e1000_controllers;
+    u32 network_mmio_ready;
+    u32 network_io_ready;
+    u32 network_mac_ready;
+    u32 network_link_state_known;
+    u32 network_driver_foundation_ready;
     u32 serial_bus_controllers;
     u32 usb_controllers;
     u32 usb_uhci_controllers;
@@ -34,6 +42,9 @@ struct x86_64_pci_state {
     u32 usb_xhci_controllers;
     u32 first_ahci_found;
     u32 first_nvme_found;
+    u32 first_network_found;
+    u32 first_ethernet_found;
+    u32 first_e1000_found;
     u32 first_usb_found;
     u32 first_xhci_found;
     u32 usb_hid_foundation_ready;
@@ -41,6 +52,9 @@ struct x86_64_pci_state {
     u32 usb_hid_boot_mouse_ready;
     struct x86_64_pci_device_ref first_ahci;
     struct x86_64_pci_device_ref first_nvme;
+    struct x86_64_pci_device_ref first_network;
+    struct x86_64_pci_device_ref first_ethernet;
+    struct x86_64_pci_device_ref first_e1000;
     struct x86_64_pci_device_ref first_usb;
     struct x86_64_pci_device_ref first_xhci;
 };
