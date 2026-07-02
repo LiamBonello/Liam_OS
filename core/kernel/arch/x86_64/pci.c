@@ -24,6 +24,16 @@
 #define X86_64_PCI_DEVICE_E1000_82540EM 0x100EU
 #define X86_64_PCI_DEVICE_E1000_82545EM 0x100FU
 #define X86_64_PCI_BAR_IO_SPACE 0x00000001U
+#define X86_64_PCI_BAR_MEM_MASK 0xFFFFFFF0U
+#define X86_64_PCI_BAR_IO_MASK 0xFFFFFFFCU
+#define X86_64_PCI_BAR_MEM_TYPE_MASK 0x00000006U
+#define X86_64_PCI_BAR_MEM_TYPE_64 0x00000004U
+#define X86_64_PCI_BAR_PREFETCHABLE 0x00000008U
+#define X86_64_PCI_COMMAND_IO_SPACE 0x0001U
+#define X86_64_PCI_COMMAND_MEMORY_SPACE 0x0002U
+#define X86_64_PCI_COMMAND_BUS_MASTER 0x0004U
+#define X86_64_PCI_COMMAND_E1000_REQUIRED \
+    (X86_64_PCI_COMMAND_IO_SPACE | X86_64_PCI_COMMAND_MEMORY_SPACE | X86_64_PCI_COMMAND_BUS_MASTER)
 
 static inline void outl(u16 port, u32 value)
 {
@@ -53,6 +63,22 @@ static u32 pci_read32(u32 bus, u32 device, u32 function, u32 offset)
     return inl((u16)X86_64_PCI_CONFIG_DATA);
 }
 
+static void pci_write32(u32 bus, u32 device, u32 function, u32 offset, u32 value)
+{
+    outl((u16)X86_64_PCI_CONFIG_ADDRESS,
+         pci_config_address(bus, device, function, offset));
+    outl((u16)X86_64_PCI_CONFIG_DATA, value);
+}
+
+static u32 enable_e1000_command(u32 bus, u32 device, u32 function, u32 command_status)
+{
+    u32 command = command_status & 0xFFFFU;
+    u32 status = command_status & 0xFFFF0000U;
+    command |= X86_64_PCI_COMMAND_E1000_REQUIRED;
+    pci_write32(bus, device, function, 0x04U, status | command);
+    return pci_read32(bus, device, function, 0x04U);
+}
+
 static void clear_device_ref(struct x86_64_pci_device_ref *device)
 {
     device->bus = 0U;
@@ -60,10 +86,15 @@ static void clear_device_ref(struct x86_64_pci_device_ref *device)
     device->function = 0U;
     device->vendor_id = 0U;
     device->device_id = 0U;
+    device->command = 0U;
+    device->status = 0U;
     device->class_code = 0U;
     device->subclass = 0U;
     device->prog_if = 0U;
+    device->interrupt_line = 0U;
+    device->interrupt_pin = 0U;
     device->bar0 = 0U;
+    device->bar1 = 0U;
     device->bar5 = 0U;
 }
 
@@ -72,19 +103,27 @@ static void store_device_ref(struct x86_64_pci_device_ref *device,
                              u32 slot,
                              u32 function,
                              u32 id,
+                             u32 command_status,
                              u32 class_reg,
                              u32 bar0,
-                             u32 bar5)
+                             u32 bar1,
+                             u32 bar5,
+                             u32 interrupt_reg)
 {
     device->bus = (u8)bus;
     device->device = (u8)slot;
     device->function = (u8)function;
     device->vendor_id = (u16)(id & 0xFFFFU);
     device->device_id = (u16)((id >> 16U) & 0xFFFFU);
+    device->command = (u16)(command_status & 0xFFFFU);
+    device->status = (u16)((command_status >> 16U) & 0xFFFFU);
     device->class_code = (u8)((class_reg >> 24U) & 0xFFU);
     device->subclass = (u8)((class_reg >> 16U) & 0xFFU);
     device->prog_if = (u8)((class_reg >> 8U) & 0xFFU);
+    device->interrupt_line = (u8)(interrupt_reg & 0xFFU);
+    device->interrupt_pin = (u8)((interrupt_reg >> 8U) & 0xFFU);
     device->bar0 = bar0;
+    device->bar1 = bar1;
     device->bar5 = bar5;
 }
 
@@ -96,6 +135,28 @@ static u32 pci_bar_is_mmio(u32 bar)
 static u32 pci_bar_is_io(u32 bar)
 {
     return ((bar != 0U) && ((bar & X86_64_PCI_BAR_IO_SPACE) != 0U)) ? 1U : 0U;
+}
+
+static u32 pci_bar_mmio_base(u32 bar)
+{
+    return bar & X86_64_PCI_BAR_MEM_MASK;
+}
+
+static u32 pci_bar_io_base(u32 bar)
+{
+    return bar & X86_64_PCI_BAR_IO_MASK;
+}
+
+static u32 pci_bar_is_64bit(u32 bar)
+{
+    return ((pci_bar_is_mmio(bar) != 0U) &&
+            ((bar & X86_64_PCI_BAR_MEM_TYPE_MASK) == X86_64_PCI_BAR_MEM_TYPE_64)) ? 1U : 0U;
+}
+
+static u32 pci_bar_is_prefetchable(u32 bar)
+{
+    return ((pci_bar_is_mmio(bar) != 0U) &&
+            ((bar & X86_64_PCI_BAR_PREFETCHABLE) != 0U)) ? 1U : 0U;
 }
 
 static u32 pci_device_is_e1000(u32 id)
@@ -116,11 +177,14 @@ static void inspect_storage_function(struct x86_64_pci_state *state,
                                      u32 device,
                                      u32 function,
                                      u32 id,
+                                     u32 command_status,
                                      u32 class_reg,
                                      u32 subclass,
                                      u32 prog_if,
                                      u32 bar0,
-                                     u32 bar5)
+                                     u32 bar1,
+                                     u32 bar5,
+                                     u32 interrupt_reg)
 {
     state->storage_controllers++;
 
@@ -133,9 +197,12 @@ static void inspect_storage_function(struct x86_64_pci_state *state,
                              device,
                              function,
                              id,
+                             command_status,
                              class_reg,
                              bar0,
-                             bar5);
+                             bar1,
+                             bar5,
+                             interrupt_reg);
             state->first_ahci_found = 1U;
         }
     }
@@ -148,9 +215,12 @@ static void inspect_storage_function(struct x86_64_pci_state *state,
                              device,
                              function,
                              id,
+                             command_status,
                              class_reg,
                              bar0,
-                             bar5);
+                             bar1,
+                             bar5,
+                             interrupt_reg);
             state->first_nvme_found = 1U;
         }
     }
@@ -161,12 +231,21 @@ static void inspect_network_function(struct x86_64_pci_state *state,
                                      u32 device,
                                      u32 function,
                                      u32 id,
+                                     u32 command_status,
                                      u32 class_reg,
                                      u32 subclass,
                                      u32 bar0,
-                                     u32 bar5)
+                                     u32 bar1,
+                                     u32 bar5,
+                                     u32 interrupt_reg)
 {
+    u32 enabled_command_status = command_status;
+
     state->network_controllers++;
+
+    if (pci_device_is_e1000(id) != 0U) {
+        enabled_command_status = enable_e1000_command(bus, device, function, command_status);
+    }
 
     if (state->first_network_found == 0U) {
         store_device_ref(&state->first_network,
@@ -174,9 +253,12 @@ static void inspect_network_function(struct x86_64_pci_state *state,
                          device,
                          function,
                          id,
+                         enabled_command_status,
                          class_reg,
                          bar0,
-                         bar5);
+                         bar1,
+                         bar5,
+                         interrupt_reg);
         state->first_network_found = 1U;
     }
 
@@ -188,9 +270,12 @@ static void inspect_network_function(struct x86_64_pci_state *state,
                              device,
                              function,
                              id,
+                             enabled_command_status,
                              class_reg,
                              bar0,
-                             bar5);
+                             bar1,
+                             bar5,
+                             interrupt_reg);
             state->first_ethernet_found = 1U;
         }
     }
@@ -203,9 +288,12 @@ static void inspect_network_function(struct x86_64_pci_state *state,
                              device,
                              function,
                              id,
+                             enabled_command_status,
                              class_reg,
                              bar0,
-                             bar5);
+                             bar1,
+                             bar5,
+                             interrupt_reg);
             state->first_e1000_found = 1U;
         }
     }
@@ -216,10 +304,13 @@ static void inspect_usb_function(struct x86_64_pci_state *state,
                                  u32 device,
                                  u32 function,
                                  u32 id,
+                                 u32 command_status,
                                  u32 class_reg,
                                  u32 prog_if,
                                  u32 bar0,
-                                 u32 bar5)
+                                 u32 bar1,
+                                 u32 bar5,
+                                 u32 interrupt_reg)
 {
     state->usb_controllers++;
 
@@ -229,9 +320,12 @@ static void inspect_usb_function(struct x86_64_pci_state *state,
                          device,
                          function,
                          id,
+                         command_status,
                          class_reg,
                          bar0,
-                         bar5);
+                         bar1,
+                         bar5,
+                         interrupt_reg);
         state->first_usb_found = 1U;
     }
 
@@ -249,9 +343,12 @@ static void inspect_usb_function(struct x86_64_pci_state *state,
                              device,
                              function,
                              id,
+                             command_status,
                              class_reg,
                              bar0,
-                             bar5);
+                             bar1,
+                             bar5,
+                             interrupt_reg);
             state->first_xhci_found = 1U;
         }
     }
@@ -264,23 +361,29 @@ static void inspect_function(struct x86_64_pci_state *state,
 {
     u32 id = pci_read32(bus, device, function, 0x00U);
     u32 vendor_id = id & 0xFFFFU;
+    u32 command_status;
     u32 class_reg;
     u32 class_code;
     u32 subclass;
     u32 prog_if;
     u32 bar0;
+    u32 bar1;
     u32 bar5;
+    u32 interrupt_reg;
 
     if (vendor_id == X86_64_PCI_VENDOR_NONE) {
         return;
     }
 
+    command_status = pci_read32(bus, device, function, 0x04U);
     class_reg = pci_read32(bus, device, function, 0x08U);
     class_code = (class_reg >> 24U) & 0xFFU;
     subclass = (class_reg >> 16U) & 0xFFU;
     prog_if = (class_reg >> 8U) & 0xFFU;
     bar0 = pci_read32(bus, device, function, 0x10U);
+    bar1 = pci_read32(bus, device, function, 0x14U);
     bar5 = pci_read32(bus, device, function, 0x24U);
+    interrupt_reg = pci_read32(bus, device, function, 0x3CU);
 
     state->devices_found++;
 
@@ -290,11 +393,14 @@ static void inspect_function(struct x86_64_pci_state *state,
                                  device,
                                  function,
                                  id,
+                                 command_status,
                                  class_reg,
                                  subclass,
                                  prog_if,
                                  bar0,
-                                 bar5);
+                                 bar1,
+                                 bar5,
+                                 interrupt_reg);
         return;
     }
 
@@ -304,10 +410,13 @@ static void inspect_function(struct x86_64_pci_state *state,
                                  device,
                                  function,
                                  id,
+                                 command_status,
                                  class_reg,
                                  subclass,
                                  bar0,
-                                 bar5);
+                                 bar1,
+                                 bar5,
+                                 interrupt_reg);
         return;
     }
 
@@ -319,12 +428,54 @@ static void inspect_function(struct x86_64_pci_state *state,
                                  device,
                                  function,
                                  id,
+                                 command_status,
                                  class_reg,
                                  prog_if,
                                  bar0,
-                                 bar5);
+                                 bar1,
+                                 bar5,
+                                 interrupt_reg);
         }
     }
+}
+
+static void finalize_network_state(struct x86_64_pci_state *state)
+{
+    const struct x86_64_pci_device_ref *device = &state->first_e1000;
+
+    if (state->first_e1000_found == 0U) {
+        return;
+    }
+
+    state->network_bar0_memory = pci_bar_is_mmio(device->bar0);
+    state->network_bar0_io = pci_bar_is_io(device->bar0);
+    state->network_bar0_64bit = pci_bar_is_64bit(device->bar0);
+    state->network_bar0_prefetchable = pci_bar_is_prefetchable(device->bar0);
+    state->network_bar0_base =
+        (state->network_bar0_memory != 0U) ? pci_bar_mmio_base(device->bar0) : pci_bar_io_base(device->bar0);
+    state->network_bar1_raw = device->bar1;
+    state->network_bar1_io = pci_bar_is_io(device->bar1);
+    state->network_io_base = (state->network_bar1_io != 0U) ? pci_bar_io_base(device->bar1) : 0U;
+    state->network_mmio_ready =
+        ((state->network_bar0_memory != 0U) &&
+         (state->network_bar0_base != 0U)) ? 1U : 0U;
+    state->network_io_ready =
+        ((state->network_bar0_io != 0U) || (state->network_bar1_io != 0U)) ? 1U : 0U;
+    state->network_command_mem_enabled =
+        ((device->command & X86_64_PCI_COMMAND_MEMORY_SPACE) != 0U) ? 1U : 0U;
+    state->network_command_io_enabled =
+        ((device->command & X86_64_PCI_COMMAND_IO_SPACE) != 0U) ? 1U : 0U;
+    state->network_command_bus_master_enabled =
+        ((device->command & X86_64_PCI_COMMAND_BUS_MASTER) != 0U) ? 1U : 0U;
+    state->network_interrupt_line = device->interrupt_line;
+    state->network_interrupt_pin = device->interrupt_pin;
+    state->network_pci_transport_ready =
+        ((state->network_mmio_ready != 0U) &&
+         (state->network_command_mem_enabled != 0U) &&
+         (state->network_command_bus_master_enabled != 0U)) ? 1U : 0U;
+    state->network_mac_ready = 0U;
+    state->network_link_state_known = 0U;
+    state->network_driver_foundation_ready = state->network_pci_transport_ready;
 }
 
 static void report_network_foundation(const struct x86_64_pci_state *state)
@@ -337,11 +488,26 @@ static void report_network_foundation(const struct x86_64_pci_state *state)
     x86_64_serial_write_u32("Network controller found: ", state->first_network_found);
     x86_64_serial_write_u32("Network ethernet found: ", state->first_ethernet_found);
     x86_64_serial_write_u32("Network e1000 ready: ", state->first_e1000_found);
-    x86_64_serial_write_hex32("Network BAR0 raw: 0x", state->first_network.bar0);
+    x86_64_serial_write_hex32("Network BAR0 raw: 0x", state->first_e1000.bar0);
+    x86_64_serial_write_hex32("Network BAR1 raw: 0x", state->network_bar1_raw);
+    x86_64_serial_write_hex32("Network e1000 PCI command: 0x", (u32)state->first_e1000.command);
+    x86_64_serial_write_hex32("Network e1000 PCI status: 0x", (u32)state->first_e1000.status);
+    x86_64_serial_write_hex32("Network e1000 BAR0 base: 0x", state->network_bar0_base);
+    x86_64_serial_write_hex32("Network e1000 IO base: 0x", state->network_io_base);
+    x86_64_serial_write_u32("Network e1000 BAR0 memory: ", state->network_bar0_memory);
+    x86_64_serial_write_u32("Network e1000 BAR0 IO: ", state->network_bar0_io);
+    x86_64_serial_write_u32("Network e1000 BAR0 64-bit: ", state->network_bar0_64bit);
+    x86_64_serial_write_u32("Network e1000 BAR0 prefetchable: ", state->network_bar0_prefetchable);
     x86_64_serial_write_u32("Network MMIO BAR ready: ", state->network_mmio_ready);
     x86_64_serial_write_u32("Network IO BAR ready: ", state->network_io_ready);
-    x86_64_serial_write_u32("Network MAC inventory ready: ", state->network_mac_ready);
-    x86_64_serial_write_u32("Network link state known: ", state->network_link_state_known);
+    x86_64_serial_write_u32("Network e1000 memory space enabled: ", state->network_command_mem_enabled);
+    x86_64_serial_write_u32("Network e1000 IO space enabled: ", state->network_command_io_enabled);
+    x86_64_serial_write_u32("Network e1000 bus master enabled: ", state->network_command_bus_master_enabled);
+    x86_64_serial_write_u32("Network e1000 interrupt line: ", state->network_interrupt_line);
+    x86_64_serial_write_u32("Network e1000 interrupt pin: ", state->network_interrupt_pin);
+    x86_64_serial_write_u32("Network e1000 PCI transport ready: ", state->network_pci_transport_ready);
+    x86_64_serial_write_u32("Network MAC register read ready: ", state->network_mac_ready);
+    x86_64_serial_write_u32("Network link register read ready: ", state->network_link_state_known);
     x86_64_serial_write_u32("Network driver foundation ready: ", state->network_driver_foundation_ready);
 }
 
@@ -378,6 +544,20 @@ void x86_64_pci_scan(struct x86_64_pci_state *state)
     state->e1000_controllers = 0U;
     state->network_mmio_ready = 0U;
     state->network_io_ready = 0U;
+    state->network_bar0_memory = 0U;
+    state->network_bar0_io = 0U;
+    state->network_bar0_64bit = 0U;
+    state->network_bar0_prefetchable = 0U;
+    state->network_bar0_base = 0U;
+    state->network_bar1_raw = 0U;
+    state->network_bar1_io = 0U;
+    state->network_io_base = 0U;
+    state->network_command_mem_enabled = 0U;
+    state->network_command_io_enabled = 0U;
+    state->network_command_bus_master_enabled = 0U;
+    state->network_interrupt_line = 0U;
+    state->network_interrupt_pin = 0U;
+    state->network_pci_transport_ready = 0U;
     state->network_mac_ready = 0U;
     state->network_link_state_known = 0U;
     state->network_driver_foundation_ready = 0U;
@@ -432,22 +612,7 @@ void x86_64_pci_scan(struct x86_64_pci_state *state)
     }
 
     state->initialized = 1U;
-    state->network_mmio_ready =
-        ((state->first_network_found != 0U) &&
-         (pci_bar_is_mmio(state->first_network.bar0) != 0U)) ? 1U : 0U;
-    state->network_io_ready =
-        ((state->first_network_found != 0U) &&
-         (pci_bar_is_io(state->first_network.bar0) != 0U)) ? 1U : 0U;
-    state->network_mac_ready = (state->first_e1000_found != 0U) ? 1U : 0U;
-    state->network_link_state_known = (state->first_ethernet_found != 0U) ? 1U : 0U;
-    state->network_driver_foundation_ready =
-        ((state->initialized != 0U) &&
-         (state->config_io_ready != 0U) &&
-         (state->first_ethernet_found != 0U) &&
-         (state->first_e1000_found != 0U) &&
-         ((state->network_mmio_ready != 0U) || (state->network_io_ready != 0U)) &&
-         (state->network_mac_ready != 0U) &&
-         (state->network_link_state_known != 0U)) ? 1U : 0U;
+    finalize_network_state(state);
     state->usb_hid_boot_keyboard_ready = (state->usb_controllers != 0U) ? 1U : 0U;
     state->usb_hid_boot_mouse_ready = (state->usb_controllers != 0U) ? 1U : 0U;
     state->usb_hid_foundation_ready =
