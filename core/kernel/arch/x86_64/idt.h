@@ -13,9 +13,11 @@
 #define X86_64_IRQ_VECTOR_COUNT 16U
 #define X86_64_IRQ_PIT_VECTOR 32U
 #define X86_64_IRQ_KEYBOARD_VECTOR 33U
+#define X86_64_IRQ_MOUSE_VECTOR 44U
 #define X86_64_PIT_DEFAULT_FREQUENCY_HZ 100U
 #define X86_64_INPUT_EVENT_QUEUE_CAPACITY 64U
 #define X86_64_INPUT_EVENT_TYPE_KEYBOARD 1U
+#define X86_64_INPUT_EVENT_TYPE_MOUSE 2U
 #define X86_64_INPUT_EVENT_FLAG_PRESSED 1U
 #define X86_64_INPUT_EVENT_FLAG_RELEASED 2U
 #define X86_64_INPUT_EVENT_FLAG_SHIFT 4U
@@ -38,6 +40,7 @@ struct x86_64_idt_state {
     u32 irq_vector_count;
     u32 irq_pit_vector;
     u32 irq_keyboard_vector;
+    u32 irq_mouse_vector;
     u32 irq_gates_ok;
     u32 irq_policy_ok;
     u32 legacy_pic_remapped;
@@ -102,6 +105,25 @@ struct x86_64_keyboard_state {
     u32 keyboard_ok;
 };
 
+struct x86_64_mouse_state {
+    u32 initialized;
+    u32 controller_ready;
+    u32 device_detected;
+    u32 irq12_unmasked;
+    u32 packet_size;
+    u32 packet_index;
+    u32 bytes_seen;
+    u32 packets_seen;
+    u32 command_attempts;
+    u32 command_acks;
+    u32 command_failures;
+    u32 buttons;
+    s32 last_delta_x;
+    s32 last_delta_y;
+    u32 last_flags;
+    u32 mouse_ok;
+};
+
 void x86_64_idt_init(void);
 void x86_64_idt_get_state(struct x86_64_idt_state *state);
 void x86_64_timer_initialize(u32 frequency_hz);
@@ -109,6 +131,8 @@ void x86_64_timer_wait_for_ticks(u32 ticks);
 void x86_64_timer_get_state(struct x86_64_timer_state *state);
 void x86_64_keyboard_initialize(void);
 void x86_64_keyboard_get_state(struct x86_64_keyboard_state *state);
+void x86_64_mouse_initialize(void);
+void x86_64_mouse_get_state(struct x86_64_mouse_state *state);
 u64 x86_64_keyboard_read(char *buffer, u64 size);
 u64 x86_64_input_events_read(struct x86_64_input_event *events, u64 max_events);
 u64 x86_64_input_events_read_from(u32 *cursor, struct x86_64_input_event *events, u64 max_events);
