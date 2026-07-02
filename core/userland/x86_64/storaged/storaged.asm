@@ -10,6 +10,7 @@ bits 64
 %define LIAM_SYSCALL_UNLINK 21
 %define LIAM_RET_OK 0
 %define LIAM_RET_ENOENT 0xfffffffffffffffe
+%define LIAM_RET_ENOTEMPTY 0xffffffffffffffd9
 %define LIAM_STDOUT 1
 %define LIAM_OPEN_WRITE 1
 %define LIAM_OPEN_CREATE 2
@@ -240,6 +241,125 @@ _start:
     lea rsi, [rel persistent_ok_text]
     mov edx, persistent_ok_text_len
     syscall
+
+    mov eax, LIAM_SYSCALL_UNLINK
+    lea rdi, [rel persistent_config_file]
+    syscall
+
+    mov eax, LIAM_SYSCALL_UNLINK
+    lea rdi, [rel persistent_config_dir]
+    syscall
+
+    mov eax, LIAM_SYSCALL_MKDIR
+    lea rdi, [rel persistent_config_dir]
+    syscall
+    cmp rax, LIAM_RET_OK
+    jne .failed
+
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
+    lea rsi, [rel persistent_home_mkdir_ok_text]
+    mov edx, persistent_home_mkdir_ok_text_len
+    syscall
+
+    mov eax, LIAM_SYSCALL_OPEN
+    lea rdi, [rel persistent_config_file]
+    mov esi, LIAM_OPEN_WRITE | LIAM_OPEN_CREATE | LIAM_OPEN_TRUNCATE
+    syscall
+    cmp rax, 3
+    jb .failed
+    cmp rax, 10
+    ja .failed
+    mov r12, rax
+
+    mov eax, LIAM_SYSCALL_WRITE
+    mov rdi, r12
+    lea rsi, [rel persistent_config_text]
+    mov edx, persistent_config_text_len
+    syscall
+    cmp rax, persistent_config_text_len
+    jne .close_failed
+
+    mov eax, LIAM_SYSCALL_CLOSE
+    mov rdi, r12
+    syscall
+
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
+    lea rsi, [rel persistent_config_create_ok_text]
+    mov edx, persistent_config_create_ok_text_len
+    syscall
+
+    mov eax, LIAM_SYSCALL_UNLINK
+    lea rdi, [rel persistent_config_dir]
+    syscall
+    cmp rax, LIAM_RET_ENOTEMPTY
+    jne .failed
+
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
+    lea rsi, [rel persistent_nonempty_ok_text]
+    mov edx, persistent_nonempty_ok_text_len
+    syscall
+
+    mov eax, LIAM_SYSCALL_OPEN
+    lea rdi, [rel persistent_config_file]
+    xor esi, esi
+    syscall
+    cmp rax, 3
+    jb .failed
+    cmp rax, 10
+    ja .failed
+    mov r12, rax
+
+    mov eax, LIAM_SYSCALL_READ
+    mov rdi, r12
+    mov rsi, rsp
+    mov edx, LIAM_READ_BUFFER_LEN
+    syscall
+    cmp rax, persistent_config_text_len
+    jne .close_failed
+
+    mov r13, rax
+    mov eax, LIAM_SYSCALL_CLOSE
+    mov rdi, r12
+    syscall
+
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
+    mov rsi, rsp
+    mov rdx, r13
+    syscall
+
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
+    lea rsi, [rel persistent_config_read_ok_text]
+    mov edx, persistent_config_read_ok_text_len
+    syscall
+
+    mov eax, LIAM_SYSCALL_UNLINK
+    lea rdi, [rel persistent_config_file]
+    syscall
+    cmp rax, LIAM_RET_OK
+    jne .failed
+
+    mov eax, LIAM_SYSCALL_UNLINK
+    lea rdi, [rel persistent_config_dir]
+    syscall
+    cmp rax, LIAM_RET_OK
+    jne .failed
+
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
+    lea rsi, [rel persistent_config_delete_ok_text]
+    mov edx, persistent_config_delete_ok_text_len
+    syscall
+
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
+    lea rsi, [rel persistent_vfs_ok_text]
+    mov edx, persistent_vfs_ok_text_len
+    syscall
     jmp .exit_success
 
 .close_failed:
@@ -305,6 +425,31 @@ persistent_text_len equ $ - persistent_text
 persistent_ok_text:
     db "storage-persistent ok", 10
 persistent_ok_text_len equ $ - persistent_ok_text
+persistent_config_dir:
+    db "/home/liam", 0
+persistent_config_file:
+    db "/home/liam/desktop.conf", 0
+persistent_config_text:
+    db "desktop.theme=system", 10
+persistent_config_text_len equ $ - persistent_config_text
+persistent_home_mkdir_ok_text:
+    db "storage-persistent-home-mkdir ok", 10
+persistent_home_mkdir_ok_text_len equ $ - persistent_home_mkdir_ok_text
+persistent_config_create_ok_text:
+    db "storage-persistent-config-create ok", 10
+persistent_config_create_ok_text_len equ $ - persistent_config_create_ok_text
+persistent_nonempty_ok_text:
+    db "storage-persistent-nonempty-dir ok", 10
+persistent_nonempty_ok_text_len equ $ - persistent_nonempty_ok_text
+persistent_config_read_ok_text:
+    db "storage-persistent-config-read ok", 10
+persistent_config_read_ok_text_len equ $ - persistent_config_read_ok_text
+persistent_config_delete_ok_text:
+    db "storage-persistent-config-delete ok", 10
+persistent_config_delete_ok_text_len equ $ - persistent_config_delete_ok_text
+persistent_vfs_ok_text:
+    db "storage-persistent-vfs ok", 10
+persistent_vfs_ok_text_len equ $ - persistent_vfs_ok_text
 failed_text:
     db "storage-write failed", 10
 failed_text_len equ $ - failed_text
