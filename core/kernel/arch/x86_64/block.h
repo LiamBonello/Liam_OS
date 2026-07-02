@@ -33,6 +33,8 @@ struct x86_64_block_state {
     u32 read_ok;
     u32 write_supported;
     u32 write_requests;
+    u32 write_sectors;
+    u32 write_ok;
     u32 write_unsupported;
     u32 driver_ready;
 };

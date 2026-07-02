@@ -40,6 +40,14 @@ struct x86_64_ahci_state {
     u32 read_sector_ready;
     u32 read_sector_zeroed;
     u32 read_error;
+    u32 write_slot_ready;
+    u32 write_command_prepared;
+    u32 write_command_issued;
+    u32 write_command_completed;
+    u32 write_sector_ready;
+    u32 write_error;
+    u32 write_readback_ready;
+    u32 write_pattern_ok;
     u32 driver_ready;
 };
 
@@ -49,5 +57,9 @@ u32 x86_64_ahci_read_sector(struct x86_64_ahci_state *state,
                             const struct x86_64_storage_hw_state *storage,
                             u64 lba,
                             void *buffer);
+u32 x86_64_ahci_write_sector(struct x86_64_ahci_state *state,
+                             const struct x86_64_storage_hw_state *storage,
+                             u64 lba,
+                             const void *buffer);
 
 #endif

@@ -21,11 +21,14 @@
 #define X86_64_AHCI_PxIS_TFES (1U << 30U)
 #define X86_64_AHCI_FIS_TYPE_REG_H2D 0x27U
 #define X86_64_AHCI_ATA_CMD_READ_DMA_EXT 0x25U
+#define X86_64_AHCI_ATA_CMD_WRITE_DMA_EXT 0x35U
 #define X86_64_AHCI_COMMAND_HEADER_CFL_DWORDS 5U
+#define X86_64_AHCI_COMMAND_HEADER_WRITE (1U << 6U)
 #define X86_64_AHCI_COMMAND_HEADER_PRDTL_ONE 1U
 #define X86_64_AHCI_COMMAND_HEADER_BYTES 32U
 #define X86_64_AHCI_COMMAND_TABLE_PRDT_OFFSET 0x80U
 #define X86_64_AHCI_SECTOR_BYTES 512U
+#define X86_64_AHCI_WRITE_SMOKE_LBA 8ULL
 #define X86_64_AHCI_ENGINE_SPIN_LIMIT 100000U
 #define X86_64_AHCI_COMMAND_SPIN_LIMIT 1000000U
 
@@ -140,6 +143,14 @@ static void clear_ahci_state(struct x86_64_ahci_state *state)
     state->read_sector_ready = 0U;
     state->read_sector_zeroed = 0U;
     state->read_error = 0U;
+    state->write_slot_ready = 0U;
+    state->write_command_prepared = 0U;
+    state->write_command_issued = 0U;
+    state->write_command_completed = 0U;
+    state->write_sector_ready = 0U;
+    state->write_error = 0U;
+    state->write_readback_ready = 0U;
+    state->write_pattern_ok = 0U;
     state->driver_ready = 0U;
 }
 
@@ -254,6 +265,26 @@ static u32 sector_is_zeroed(u64 page)
     return 1U;
 }
 
+static void fill_write_smoke_pattern(u64 page)
+{
+    u8 *bytes = (u8 *)page;
+    for (usize i = 0U; i < X86_64_AHCI_SECTOR_BYTES; ++i) {
+        bytes[i] = (u8)((i ^ 0x5AU) & 0xFFU);
+    }
+}
+
+static u32 sector_matches_write_smoke_pattern(u64 page)
+{
+    const u8 *bytes = (const u8 *)page;
+    for (usize i = 0U; i < X86_64_AHCI_SECTOR_BYTES; ++i) {
+        if (bytes[i] != (u8)((i ^ 0x5AU) & 0xFFU)) {
+            return 0U;
+        }
+    }
+
+    return 1U;
+}
+
 static void copy_bytes(void *dest, const void *src, usize size)
 {
     u8 *dest_bytes = (u8 *)dest;
@@ -274,7 +305,27 @@ static void reset_read_request_state(struct x86_64_ahci_state *state)
     state->read_error = 0U;
 }
 
-static void prepare_read_dma_ext_command(struct x86_64_ahci_state *state, u64 lba)
+static void reset_write_request_state(struct x86_64_ahci_state *state)
+{
+    state->write_slot_ready = 0U;
+    state->write_command_prepared = 0U;
+    state->write_command_issued = 0U;
+    state->write_command_completed = 0U;
+    state->write_sector_ready = 0U;
+    state->write_error = 0U;
+}
+
+static void reset_write_smoke_state(struct x86_64_ahci_state *state)
+{
+    reset_write_request_state(state);
+    state->write_readback_ready = 0U;
+    state->write_pattern_ok = 0U;
+}
+
+static void prepare_dma_ext_command(struct x86_64_ahci_state *state,
+                                    u64 lba,
+                                    u32 command,
+                                    u32 is_write)
 {
     struct x86_64_ahci_command_header *header =
         (struct x86_64_ahci_command_header *)state->command_list_page;
@@ -295,9 +346,12 @@ static void prepare_read_dma_ext_command(struct x86_64_ahci_state *state, u64 lb
 
     clear_page(state->command_list_page);
     clear_page(state->command_table_page);
-    clear_page(state->dma_buffer_page);
+    if (is_write == 0U) {
+        clear_page(state->dma_buffer_page);
+    }
 
-    header[0].flags = X86_64_AHCI_COMMAND_HEADER_CFL_DWORDS;
+    header[0].flags = X86_64_AHCI_COMMAND_HEADER_CFL_DWORDS |
+                      ((is_write != 0U) ? X86_64_AHCI_COMMAND_HEADER_WRITE : 0U);
     header[0].prdtl = X86_64_AHCI_COMMAND_HEADER_PRDTL_ONE;
     header[0].prdbc = 0U;
     header[0].ctba = lower32(state->command_table_page);
@@ -305,7 +359,7 @@ static void prepare_read_dma_ext_command(struct x86_64_ahci_state *state, u64 lb
 
     table[0] = X86_64_AHCI_FIS_TYPE_REG_H2D;
     table[1] = 0x80U;
-    table[2] = X86_64_AHCI_ATA_CMD_READ_DMA_EXT;
+    table[2] = (u8)command;
     table[4] = (u8)(lba & 0xFFULL);
     table[5] = (u8)((lba >> 8U) & 0xFFULL);
     table[6] = (u8)((lba >> 16U) & 0xFFULL);
@@ -321,23 +375,34 @@ static void prepare_read_dma_ext_command(struct x86_64_ahci_state *state, u64 lb
     prdt[0].reserved = 0U;
     prdt[0].dbc = (X86_64_AHCI_SECTOR_BYTES - 1U) | (1U << 31U);
 
-    state->read_command_prepared =
-        ((header[0].flags == X86_64_AHCI_COMMAND_HEADER_CFL_DWORDS) &&
+    u32 prepared =
+        ((header[0].flags == (X86_64_AHCI_COMMAND_HEADER_CFL_DWORDS |
+                              ((is_write != 0U) ? X86_64_AHCI_COMMAND_HEADER_WRITE : 0U))) &&
          (header[0].prdtl == X86_64_AHCI_COMMAND_HEADER_PRDTL_ONE) &&
          (header[0].ctba == lower32(state->command_table_page)) &&
          (header[0].ctbau == table_hi) &&
          (table[0] == X86_64_AHCI_FIS_TYPE_REG_H2D) &&
-         (table[2] == X86_64_AHCI_ATA_CMD_READ_DMA_EXT) &&
+         (table[2] == (u8)command) &&
          (prdt[0].dba == lower32(state->dma_buffer_page)) &&
          (prdt[0].dbau == buffer_hi)) ? 1U : 0U;
+
+    if (is_write != 0U) {
+        state->write_command_prepared = prepared;
+    } else {
+        state->read_command_prepared = prepared;
+    }
 }
 
-static void issue_read_dma_ext_command(struct x86_64_ahci_state *state,
-                                       const struct x86_64_storage_hw_state *storage)
+static void issue_dma_ext_command(struct x86_64_ahci_state *state,
+                                  const struct x86_64_storage_hw_state *storage,
+                                  u32 is_write)
 {
     struct x86_64_ahci_port_registers *port_regs;
+    u32 command_prepared = (is_write != 0U) ?
+                           state->write_command_prepared :
+                           state->read_command_prepared;
 
-    if (state->read_command_prepared == 0U) {
+    if (command_prepared == 0U) {
         return;
     }
 
@@ -347,48 +412,68 @@ static void issue_read_dma_ext_command(struct x86_64_ahci_state *state,
 
     for (u32 i = 0U; i < X86_64_AHCI_COMMAND_SPIN_LIMIT; ++i) {
         if ((port_regs->tfd & (X86_64_AHCI_TFD_STS_BSY | X86_64_AHCI_TFD_STS_DRQ)) == 0U) {
-            state->read_slot_ready = 1U;
+            if (is_write != 0U) {
+                state->write_slot_ready = 1U;
+            } else {
+                state->read_slot_ready = 1U;
+            }
             break;
         }
     }
 
-    if (state->read_slot_ready == 0U) {
+    if (((is_write != 0U) ? state->write_slot_ready : state->read_slot_ready) == 0U) {
         return;
     }
 
     port_regs->ci = 1U;
-    state->read_command_issued = ((port_regs->ci & 1U) != 0U) ? 1U : 0U;
-    if (state->read_command_issued == 0U) {
+    if (is_write != 0U) {
+        state->write_command_issued = ((port_regs->ci & 1U) != 0U) ? 1U : 0U;
+    } else {
+        state->read_command_issued = ((port_regs->ci & 1U) != 0U) ? 1U : 0U;
+    }
+    if (((is_write != 0U) ? state->write_command_issued : state->read_command_issued) == 0U) {
         return;
     }
 
     for (u32 i = 0U; i < X86_64_AHCI_COMMAND_SPIN_LIMIT; ++i) {
         if ((port_regs->is & X86_64_AHCI_PxIS_TFES) != 0U) {
-            state->read_error = 1U;
+            if (is_write != 0U) {
+                state->write_error = 1U;
+            } else {
+                state->read_error = 1U;
+            }
             return;
         }
 
         if ((port_regs->tfd & X86_64_AHCI_TFD_STS_ERR) != 0U) {
-            state->read_error = 1U;
+            if (is_write != 0U) {
+                state->write_error = 1U;
+            } else {
+                state->read_error = 1U;
+            }
             return;
         }
 
         if ((port_regs->ci & 1U) == 0U) {
-            state->read_command_completed = 1U;
+            if (is_write != 0U) {
+                state->write_command_completed = 1U;
+            } else {
+                state->read_command_completed = 1U;
+            }
             break;
         }
     }
 
-    if (state->read_command_completed == 0U) {
+    if (((is_write != 0U) ? state->write_command_completed : state->read_command_completed) == 0U) {
         return;
     }
 
-    state->read_sector_ready = 1U;
-    state->read_sector_zeroed = sector_is_zeroed(state->dma_buffer_page);
-    state->driver_ready =
-        ((state->read_sector_ready != 0U) &&
-         (state->read_sector_zeroed != 0U) &&
-         (state->read_error == 0U)) ? 1U : 0U;
+    if (is_write != 0U) {
+        state->write_sector_ready = 1U;
+    } else {
+        state->read_sector_ready = 1U;
+        state->read_sector_zeroed = sector_is_zeroed(state->dma_buffer_page);
+    }
 }
 
 static void report_read_smoke(const struct x86_64_ahci_state *state)
@@ -402,13 +487,60 @@ static void report_read_smoke(const struct x86_64_ahci_state *state)
     x86_64_serial_write_u32("AHCI read error: ", state->read_error);
 }
 
+static void report_write_smoke(const struct x86_64_ahci_state *state)
+{
+    x86_64_serial_write_u32("AHCI write smoke LBA: ", (u32)X86_64_AHCI_WRITE_SMOKE_LBA);
+    x86_64_serial_write_u32("AHCI write slot ready: ", state->write_slot_ready);
+    x86_64_serial_write_u32("AHCI write command prepared: ", state->write_command_prepared);
+    x86_64_serial_write_u32("AHCI write command issued: ", state->write_command_issued);
+    x86_64_serial_write_u32("AHCI write command completed: ", state->write_command_completed);
+    x86_64_serial_write_u32("AHCI write sector ready: ", state->write_sector_ready);
+    x86_64_serial_write_u32("AHCI write error: ", state->write_error);
+    x86_64_serial_write_u32("AHCI write readback ready: ", state->write_readback_ready);
+    x86_64_serial_write_u32("AHCI write pattern ok: ", state->write_pattern_ok);
+}
+
 static void run_read_smoke(struct x86_64_ahci_state *state,
                            const struct x86_64_storage_hw_state *storage)
 {
     reset_read_request_state(state);
-    prepare_read_dma_ext_command(state, 0ULL);
-    issue_read_dma_ext_command(state, storage);
+    prepare_dma_ext_command(state, 0ULL, X86_64_AHCI_ATA_CMD_READ_DMA_EXT, 0U);
+    issue_dma_ext_command(state, storage, 0U);
+    state->driver_ready =
+        ((state->read_sector_ready != 0U) &&
+         (state->read_sector_zeroed != 0U) &&
+         (state->read_error == 0U)) ? 1U : 0U;
     report_read_smoke(state);
+}
+
+static void run_write_smoke(struct x86_64_ahci_state *state,
+                            const struct x86_64_storage_hw_state *storage)
+{
+    reset_write_smoke_state(state);
+    fill_write_smoke_pattern(state->dma_buffer_page);
+    prepare_dma_ext_command(state, X86_64_AHCI_WRITE_SMOKE_LBA,
+                            X86_64_AHCI_ATA_CMD_WRITE_DMA_EXT, 1U);
+    issue_dma_ext_command(state, storage, 1U);
+
+    if ((state->write_sector_ready != 0U) && (state->write_error == 0U)) {
+        reset_read_request_state(state);
+        prepare_dma_ext_command(state, X86_64_AHCI_WRITE_SMOKE_LBA,
+                                X86_64_AHCI_ATA_CMD_READ_DMA_EXT, 0U);
+        issue_dma_ext_command(state, storage, 0U);
+        state->write_readback_ready =
+            ((state->read_sector_ready != 0U) && (state->read_error == 0U)) ? 1U : 0U;
+        state->write_pattern_ok =
+            ((state->write_readback_ready != 0U) &&
+             (sector_matches_write_smoke_pattern(state->dma_buffer_page) != 0U)) ? 1U : 0U;
+    }
+
+    state->driver_ready =
+        ((state->driver_ready != 0U) &&
+         (state->write_sector_ready != 0U) &&
+         (state->write_error == 0U) &&
+         (state->write_readback_ready != 0U) &&
+         (state->write_pattern_ok != 0U)) ? 1U : 0U;
+    report_write_smoke(state);
 }
 
 u32 x86_64_ahci_read_sector(struct x86_64_ahci_state *state,
@@ -424,13 +556,37 @@ u32 x86_64_ahci_read_sector(struct x86_64_ahci_state *state,
     }
 
     reset_read_request_state(state);
-    prepare_read_dma_ext_command(state, lba);
-    issue_read_dma_ext_command(state, storage);
+    prepare_dma_ext_command(state, lba, X86_64_AHCI_ATA_CMD_READ_DMA_EXT, 0U);
+    issue_dma_ext_command(state, storage, 0U);
     if ((state->read_sector_ready == 0U) || (state->read_error != 0U)) {
         return 0U;
     }
 
     copy_bytes(buffer, (const void *)state->dma_buffer_page, X86_64_AHCI_SECTOR_BYTES);
+    return 1U;
+}
+
+u32 x86_64_ahci_write_sector(struct x86_64_ahci_state *state,
+                             const struct x86_64_storage_hw_state *storage,
+                             u64 lba,
+                             const void *buffer)
+{
+    if ((state == (struct x86_64_ahci_state *)0) ||
+        (storage == (const struct x86_64_storage_hw_state *)0) ||
+        (buffer == (const void *)0) ||
+        (state->command_engine_ready == 0U) ||
+        (state->write_pattern_ok == 0U)) {
+        return 0U;
+    }
+
+    reset_write_request_state(state);
+    copy_bytes((void *)state->dma_buffer_page, buffer, X86_64_AHCI_SECTOR_BYTES);
+    prepare_dma_ext_command(state, lba, X86_64_AHCI_ATA_CMD_WRITE_DMA_EXT, 1U);
+    issue_dma_ext_command(state, storage, 1U);
+    if ((state->write_sector_ready == 0U) || (state->write_error != 0U)) {
+        return 0U;
+    }
+
     return 1U;
 }
 
@@ -501,6 +657,7 @@ void x86_64_ahci_probe(struct x86_64_ahci_state *state,
         bind_command_engine_buffers(state, storage);
         start_command_engine(state, storage);
         run_read_smoke(state, storage);
+        run_write_smoke(state, storage);
     }
 
     state->initialized = 1U;

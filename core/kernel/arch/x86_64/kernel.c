@@ -74,6 +74,20 @@ static u32 ahci_block_read_sector(void *context, u64 lba, void *buffer)
                                    buffer);
 }
 
+static u32 ahci_block_write_sector(void *context, u64 lba, const void *buffer)
+{
+    struct x86_64_ahci_block_context *ahci_context =
+        (struct x86_64_ahci_block_context *)context;
+    if (ahci_context == (struct x86_64_ahci_block_context *)0) {
+        return 0U;
+    }
+
+    return x86_64_ahci_write_sector(ahci_context->ahci,
+                                    ahci_context->storage,
+                                    lba,
+                                    buffer);
+}
+
 static void report_block_state(const struct x86_64_block_state *state)
 {
     x86_64_serial_write_line("x86_64 block layer online");
@@ -84,6 +98,10 @@ static void report_block_state(const struct x86_64_block_state *state)
     x86_64_serial_write_u32("Block read sectors: ", state->read_sectors);
     x86_64_serial_write_u32("Block read ok: ", state->read_ok);
     x86_64_serial_write_u32("Block write supported: ", state->write_supported);
+    x86_64_serial_write_u32("Block write requests: ", state->write_requests);
+    x86_64_serial_write_u32("Block write sectors: ", state->write_sectors);
+    x86_64_serial_write_u32("Block write ok: ", state->write_ok);
+    x86_64_serial_write_u32("Block write unsupported: ", state->write_unsupported);
     x86_64_serial_write_u32("Block driver ready: ", state->driver_ready);
 }
 
@@ -644,10 +662,10 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     if (ahci_state.driver_ready != 0U) {
         (void)x86_64_block_register_device(0U,
                                            X86_64_BLOCK_SECTOR_SIZE,
-                                           0U,
+                                           ahci_state.write_pattern_ok,
                                            &ahci_block_context,
                                            ahci_block_read_sector,
-                                           (x86_64_block_write_sector_fn)0);
+                                           ahci_block_write_sector);
         (void)x86_64_block_read_sector(0U, 0ULL, block_smoke_sector);
     }
     block_state = *x86_64_block_get_state();

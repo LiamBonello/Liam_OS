@@ -110,7 +110,13 @@ u32 x86_64_block_write_sector(u32 id, u64 lba, const void *buffer)
         return 0U;
     }
 
-    return device->write_sector(device->context, lba, buffer);
+    if (device->write_sector(device->context, lba, buffer) == 0U) {
+        return 0U;
+    }
+
+    block_state.write_sectors += 1U;
+    block_state.write_ok = 1U;
+    return 1U;
 }
 
 const struct x86_64_block_state *x86_64_block_get_state(void)
