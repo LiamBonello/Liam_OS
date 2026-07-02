@@ -360,13 +360,15 @@ static void prepare_dma_ext_command(struct x86_64_ahci_state *state,
     table[0] = X86_64_AHCI_FIS_TYPE_REG_H2D;
     table[1] = 0x80U;
     table[2] = (u8)command;
+    table[3] = 0U;
     table[4] = (u8)(lba & 0xFFULL);
     table[5] = (u8)((lba >> 8U) & 0xFFULL);
     table[6] = (u8)((lba >> 16U) & 0xFFULL);
-    table[7] = (u8)(1U << 6U);
+    table[7] = (u8)(0x40U | ((lba >> 24U) & 0x0FU));
     table[8] = (u8)((lba >> 24U) & 0xFFULL);
     table[9] = (u8)((lba >> 32U) & 0xFFULL);
     table[10] = (u8)((lba >> 40U) & 0xFFULL);
+    table[11] = 0U;
     table[12] = 1U;
     table[13] = 0U;
 

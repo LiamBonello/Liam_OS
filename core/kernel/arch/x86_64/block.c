@@ -203,10 +203,16 @@ u32 x86_64_block_write_sector(u32 id, u64 lba, const void *buffer)
         return 0U;
     }
 
-    update_cache_entry(id, lba, buffer, 0U);
+    update_cache_entry(id, lba, buffer, 1U);
     block_state.cache_write_updates += 1U;
     block_state.write_sectors += 1U;
     block_state.write_ok = 1U;
+    block_state.driver_ready =
+        ((block_state.online != 0U) &&
+         (block_state.devices_registered != 0U) &&
+         (block_state.sector_size == X86_64_BLOCK_SECTOR_SIZE) &&
+         ((block_state.read_ok != 0U) || (block_state.write_ok != 0U))) ? 1U : 0U;
+    refresh_cache_counters();
     return 1U;
 }
 
