@@ -28,7 +28,10 @@ u32 x86_64_liamfs_write_file(const char *name, const void *data, u32 size);
 u32 x86_64_liamfs_read_file(const char *name, void *buffer, u32 buffer_size, u32 *bytes_read);
 u32 x86_64_liamfs_delete(const char *name);
 u32 x86_64_liamfs_create_directory(const char *name);
+u32 x86_64_liamfs_ensure_directory(const char *name);
+u32 x86_64_liamfs_ensure_file(const char *name, const void *data, u32 size);
 u32 x86_64_liamfs_directory_contains(const char *name);
+u32 x86_64_liamfs_file_size(const char *name, u32 *size_out);
 const struct x86_64_liamfs_state *x86_64_liamfs_get_state(void);
 
 #endif

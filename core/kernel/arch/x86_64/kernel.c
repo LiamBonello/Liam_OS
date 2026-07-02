@@ -134,6 +134,22 @@ static void report_liamfs_state(const struct x86_64_liamfs_state *state)
     x86_64_serial_write_u32("LiamFS smoke ok: ", state->smoke_ok);
 }
 
+static u32 persistent_config_matches(const char *expected, u32 size)
+{
+    u8 buffer[X86_64_BLOCK_SECTOR_SIZE];
+    u32 bytes_read = 0U;
+    if (x86_64_liamfs_read_file("etc/liam.conf", buffer, X86_64_BLOCK_SECTOR_SIZE, &bytes_read) == 0U ||
+        bytes_read != size) {
+        return 0U;
+    }
+    for (u32 i = 0U; i < size; ++i) {
+        if (buffer[i] != (u8)expected[i]) {
+            return 0U;
+        }
+    }
+    return 1U;
+}
+
 static void report_boot_summary(const struct x86_64_boot_summary *summary)
 {
     if (summary->multiboot2_valid != 0U) {
@@ -702,6 +718,16 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     block_state = *x86_64_block_get_state();
     storage_hw_state.block_driver_ready = block_state.driver_ready;
     x86_64_liamfs_mount_and_smoke(&liamfs_state, 0U);
+    static const char persistent_config[] = "storage.persistent=liamfs\n";
+    u32 persistent_etc_ready = x86_64_liamfs_ensure_directory("etc");
+    u32 persistent_config_ready =
+        x86_64_liamfs_ensure_file("etc/liam.conf", persistent_config,
+                                  (u32)(sizeof(persistent_config) - 1U));
+    storage_hw_state.persistent_ready =
+        ((liamfs_state.smoke_ok != 0U) &&
+         (persistent_etc_ready != 0U) &&
+         (persistent_config_ready != 0U) &&
+         (persistent_config_matches(persistent_config, (u32)(sizeof(persistent_config) - 1U)) != 0U)) ? 1U : 0U;
     x86_64_framebuffer_init(&framebuffer_state, &context.boot_info, &paging_builder);
     x86_64_framebuffer_run_smoke(&framebuffer_state);
     x86_64_heap_init(&heap_state, &paging_plan);

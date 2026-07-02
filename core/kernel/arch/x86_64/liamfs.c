@@ -438,6 +438,25 @@ u32 x86_64_liamfs_create_directory(const char *name)
     return add_root_entry(name, inode, LIAMFS_TYPE_DIRECTORY);
 }
 
+u32 x86_64_liamfs_ensure_directory(const char *name)
+{
+    if (x86_64_liamfs_directory_contains(name) != 0U) {
+        return 1U;
+    }
+    return x86_64_liamfs_create_directory(name);
+}
+
+u32 x86_64_liamfs_ensure_file(const char *name, const void *data, u32 size)
+{
+    u32 existing_size = 0U;
+    if (x86_64_liamfs_file_size(name, &existing_size) == 0U) {
+        if (x86_64_liamfs_create_file(name) == 0U) {
+            return 0U;
+        }
+    }
+    return x86_64_liamfs_write_file(name, data, size);
+}
+
 u32 x86_64_liamfs_directory_contains(const char *name)
 {
     u32 entry_index = 0U;
@@ -447,6 +466,26 @@ u32 x86_64_liamfs_directory_contains(const char *name)
     }
 
     return find_root_entry(name, liamfs_sector, &entry_index);
+}
+
+u32 x86_64_liamfs_file_size(const char *name, u32 *size_out)
+{
+    u32 entry_index = 0U;
+    if ((liamfs_state.mounted == 0U) || (size_out == (u32 *)0) ||
+        (x86_64_block_read_sector(liamfs_device_id, LIAMFS_DATA_START_LBA, liamfs_sector) == 0U) ||
+        (find_root_entry(name, liamfs_sector, &entry_index) == 0U)) {
+        return 0U;
+    }
+
+    u32 entry_offset = entry_index * LIAMFS_DIR_ENTRY_BYTES;
+    u32 inode = read_u32(liamfs_sector, entry_offset + LIAMFS_DIR_INODE);
+    if ((read_u32(liamfs_sector, entry_offset + LIAMFS_DIR_TYPE) != LIAMFS_TYPE_FILE) ||
+        (read_inode(inode, liamfs_sector) == 0U)) {
+        return 0U;
+    }
+
+    *size_out = read_u32(liamfs_sector, LIAMFS_INODE_SIZE);
+    return 1U;
 }
 
 static u32 buffer_matches(const u8 *left, const u8 *right, u32 size)

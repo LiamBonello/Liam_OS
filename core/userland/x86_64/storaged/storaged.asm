@@ -190,6 +190,56 @@ _start:
     lea rsi, [rel ramfs_ok_text]
     mov edx, ramfs_ok_text_len
     syscall
+
+    mov eax, LIAM_SYSCALL_OPEN
+    lea rdi, [rel persistent_file]
+    mov esi, LIAM_OPEN_WRITE | LIAM_OPEN_TRUNCATE
+    syscall
+    cmp rax, 3
+    jb .failed
+    cmp rax, 10
+    ja .failed
+    mov r12, rax
+
+    mov eax, LIAM_SYSCALL_WRITE
+    mov rdi, r12
+    lea rsi, [rel persistent_text]
+    mov edx, persistent_text_len
+    syscall
+    cmp rax, persistent_text_len
+    jne .close_failed
+
+    mov eax, LIAM_SYSCALL_CLOSE
+    mov rdi, r12
+    syscall
+
+    mov eax, LIAM_SYSCALL_OPEN
+    lea rdi, [rel persistent_file]
+    xor esi, esi
+    syscall
+    cmp rax, 3
+    jb .failed
+    cmp rax, 10
+    ja .failed
+    mov r12, rax
+
+    mov eax, LIAM_SYSCALL_READ
+    mov rdi, r12
+    mov rsi, rsp
+    mov edx, LIAM_READ_BUFFER_LEN
+    syscall
+    cmp rax, persistent_text_len
+    jne .close_failed
+
+    mov eax, LIAM_SYSCALL_CLOSE
+    mov rdi, r12
+    syscall
+
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
+    lea rsi, [rel persistent_ok_text]
+    mov edx, persistent_ok_text_len
+    syscall
     jmp .exit_success
 
 .close_failed:
@@ -247,6 +297,14 @@ delete_ok_text_len equ $ - delete_ok_text
 ramfs_ok_text:
     db "storage-ramfs ok", 10
 ramfs_ok_text_len equ $ - ramfs_ok_text
+persistent_file:
+    db "/etc/liam.conf", 0
+persistent_text:
+    db "storage.persistent=liamfs", 10
+persistent_text_len equ $ - persistent_text
+persistent_ok_text:
+    db "storage-persistent ok", 10
+persistent_ok_text_len equ $ - persistent_ok_text
 failed_text:
     db "storage-write failed", 10
 failed_text_len equ $ - failed_text

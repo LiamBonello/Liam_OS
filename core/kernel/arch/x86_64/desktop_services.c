@@ -91,8 +91,8 @@ static void refresh_desktop_state(void)
          (keyboard.event_queue_capacity == X86_64_INPUT_EVENT_QUEUE_CAPACITY)) ? 1U : 0U;
     desktop_state.storage_readonly_vfs_ready = 1U;
     desktop_state.storage_session_ready = x86_64_vfs_session_storage_ready();
-    desktop_state.storage_persistent_ready = 0U;
-    desktop_state.storage_mounts = 1U;
+    desktop_state.storage_persistent_ready = x86_64_vfs_persistent_storage_ready();
+    desktop_state.storage_mounts = (desktop_state.storage_persistent_ready != 0U) ? 2U : 1U;
     desktop_state.graphics_ready = desktop_framebuffer.initialized;
     desktop_state.window_service_ready =
         ((desktop_state.scheduler_tick_ready != 0U) &&
@@ -100,6 +100,7 @@ static void refresh_desktop_state(void)
          (desktop_state.input_event_service_ready != 0U) &&
          (desktop_state.storage_readonly_vfs_ready != 0U) &&
          (desktop_state.storage_session_ready != 0U) &&
+         (desktop_state.storage_persistent_ready != 0U) &&
          (desktop_state.graphics_ready != 0U)) ? 1U : 0U;
 }
 
@@ -267,6 +268,7 @@ void x86_64_desktop_services_run_smoke(struct x86_64_desktop_services_state *sta
          (desktop_state.input_event_service_ready != 0U) &&
          (desktop_state.storage_readonly_vfs_ready != 0U) &&
          (desktop_state.storage_session_ready != 0U) &&
+         (desktop_state.storage_persistent_ready != 0U) &&
          (desktop_state.graphics_ready != 0U) &&
          (desktop_state.window_service_ready != 0U) &&
          (desktop_state.snapshot_ok != 0U) &&
