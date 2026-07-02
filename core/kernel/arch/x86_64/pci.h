@@ -11,10 +11,15 @@ struct x86_64_pci_device_ref {
     u8 function;
     u16 vendor_id;
     u16 device_id;
+    u16 command;
+    u16 status;
     u8 class_code;
     u8 subclass;
     u8 prog_if;
+    u8 interrupt_line;
+    u8 interrupt_pin;
     u32 bar0;
+    u32 bar1;
     u32 bar5;
 };
 
@@ -31,6 +36,20 @@ struct x86_64_pci_state {
     u32 e1000_controllers;
     u32 network_mmio_ready;
     u32 network_io_ready;
+    u32 network_bar0_memory;
+    u32 network_bar0_io;
+    u32 network_bar0_64bit;
+    u32 network_bar0_prefetchable;
+    u32 network_bar0_base;
+    u32 network_bar1_raw;
+    u32 network_bar1_io;
+    u32 network_io_base;
+    u32 network_command_mem_enabled;
+    u32 network_command_io_enabled;
+    u32 network_command_bus_master_enabled;
+    u32 network_interrupt_line;
+    u32 network_interrupt_pin;
+    u32 network_pci_transport_ready;
     u32 network_mac_ready;
     u32 network_link_state_known;
     u32 network_driver_foundation_ready;
