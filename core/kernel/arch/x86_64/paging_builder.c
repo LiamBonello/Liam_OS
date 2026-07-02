@@ -104,6 +104,11 @@ static u64 align_down_huge(u64 value)
     return value & ~X86_64_HUGE_PAGE_MASK;
 }
 
+static u64 align_up_huge(u64 value)
+{
+    return (value + X86_64_HUGE_PAGE_MASK) & ~X86_64_HUGE_PAGE_MASK;
+}
+
 static u32 count_present_entries(const u64 *table)
 {
     u32 count = 0U;
@@ -498,14 +503,37 @@ void x86_64_paging_builder_init(struct x86_64_paging_builder_state *state,
 
     state->ahci_mmio_requested =
         ((storage_hw != (const struct x86_64_storage_hw_state *)0) &&
-         (storage_hw->ahci_mmio_bar_ready != 0U)) ? 1U : 0U;
+         ((storage_hw->ahci_mmio_bar_ready != 0U) ||
+          (storage_hw->nvme_mmio_bar_ready != 0U))) ? 1U : 0U;
     state->ahci_mmio_virtual_base = X86_64_AHCI_MMIO_VIRTUAL_BASE;
     if (state->ahci_mmio_requested != 0U) {
-        u64 ahci_offset = storage_hw->ahci_mmio_base & X86_64_HUGE_PAGE_MASK;
-        u32 ahci_huge_pages = huge_page_count_for(ahci_offset + X86_64_PAGE_SIZE);
-        state->ahci_mmio_physical_base = align_down_huge(storage_hw->ahci_mmio_base);
-        state->ahci_mmio_virtual_address = X86_64_AHCI_MMIO_VIRTUAL_BASE + ahci_offset;
-        state->ahci_mmio_bytes = ahci_offset + X86_64_PAGE_SIZE;
+        u64 mmio_low = 0ULL;
+        u64 mmio_high = 0ULL;
+
+        if (storage_hw->ahci_mmio_bar_ready != 0U) {
+            mmio_low = storage_hw->ahci_mmio_base;
+            mmio_high = storage_hw->ahci_mmio_base + X86_64_PAGE_SIZE;
+        }
+
+        if (storage_hw->nvme_mmio_bar_ready != 0U) {
+            u64 nvme_end = storage_hw->nvme_mmio_base + X86_64_PAGE_SIZE;
+            if ((mmio_low == 0ULL) || (storage_hw->nvme_mmio_base < mmio_low)) {
+                mmio_low = storage_hw->nvme_mmio_base;
+            }
+            if (nvme_end > mmio_high) {
+                mmio_high = nvme_end;
+            }
+        }
+
+        state->ahci_mmio_physical_base = align_down_huge(mmio_low);
+        state->ahci_mmio_bytes = align_up_huge(mmio_high) - state->ahci_mmio_physical_base;
+        state->ahci_mmio_virtual_address =
+            (storage_hw->ahci_mmio_bar_ready != 0U) ?
+            (X86_64_AHCI_MMIO_VIRTUAL_BASE +
+             (storage_hw->ahci_mmio_base - state->ahci_mmio_physical_base)) :
+            X86_64_AHCI_MMIO_VIRTUAL_BASE;
+
+        u32 ahci_huge_pages = huge_page_count_for(state->ahci_mmio_bytes);
         state->ahci_mmio_huge_pages = ahci_huge_pages;
 
         if (huge_mapping_fits(ahci_pd_index, ahci_huge_pages) != 0U) {

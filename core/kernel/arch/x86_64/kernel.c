@@ -336,6 +336,23 @@ static void report_storage_hw_state(const struct x86_64_storage_hw_state *state)
     x86_64_serial_write_hex64("Storage AHCI MMIO virtual: 0x", state->ahci_mmio_virtual_address);
     x86_64_serial_write_u32("Storage AHCI MMIO BAR ready: ", state->ahci_mmio_bar_ready);
     x86_64_serial_write_u32("Storage AHCI MMIO mapped: ", state->ahci_mmio_mapped);
+    x86_64_serial_write_u32("Storage NVMe controller found: ", state->nvme_controller_found);
+    x86_64_serial_write_hex32("Storage NVMe BAR0 raw: 0x", state->nvme_bar0_raw);
+    x86_64_serial_write_hex32("Storage NVMe BAR1 raw: 0x", state->nvme_bar1_raw);
+    x86_64_serial_write_u32("Storage NVMe BAR0 memory: ", state->nvme_bar0_memory);
+    x86_64_serial_write_u32("Storage NVMe BAR0 64-bit: ", state->nvme_bar0_64bit);
+    x86_64_serial_write_u32("Storage NVMe memory space enabled: ", state->nvme_memory_space_enabled);
+    x86_64_serial_write_u32("Storage NVMe bus master enabled: ", state->nvme_bus_master_enabled);
+    x86_64_serial_write_hex64("Storage NVMe MMIO base: 0x", state->nvme_mmio_base);
+    x86_64_serial_write_hex64("Storage NVMe MMIO virtual: 0x", state->nvme_mmio_virtual_address);
+    x86_64_serial_write_u32("Storage NVMe MMIO BAR ready: ", state->nvme_mmio_bar_ready);
+    x86_64_serial_write_u32("Storage NVMe MMIO mapped: ", state->nvme_mmio_mapped);
+    x86_64_serial_write_u32("Storage NVMe registers read: ", state->nvme_registers_read);
+    x86_64_serial_write_hex64("Storage NVMe CAP: 0x", state->nvme_cap);
+    x86_64_serial_write_hex32("Storage NVMe VS: 0x", state->nvme_version);
+    x86_64_serial_write_hex32("Storage NVMe CSTS: 0x", state->nvme_csts);
+    x86_64_serial_write_u32("Storage NVMe CSTS ready: ", state->nvme_controller_ready);
+    x86_64_serial_write_u32("Storage NVMe discovery ready: ", state->nvme_discovery_ready);
     x86_64_serial_write_u32("Storage block driver ready: ", state->block_driver_ready);
     x86_64_serial_write_u32("Storage persistent ready: ", state->persistent_ready);
 }

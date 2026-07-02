@@ -36,6 +36,8 @@
 #define X86_64_PCI_COMMAND_BUS_MASTER 0x0004U
 #define X86_64_PCI_COMMAND_E1000_REQUIRED \
     (X86_64_PCI_COMMAND_IO_SPACE | X86_64_PCI_COMMAND_MEMORY_SPACE | X86_64_PCI_COMMAND_BUS_MASTER)
+#define X86_64_PCI_COMMAND_NVME_REQUIRED \
+    (X86_64_PCI_COMMAND_MEMORY_SPACE | X86_64_PCI_COMMAND_BUS_MASTER)
 #define X86_64_E1000_REG_CTRL 0x0000U
 #define X86_64_E1000_REG_RCTL 0x0100U
 #define X86_64_E1000_REG_TCTL 0x0400U
@@ -190,6 +192,15 @@ static u32 enable_e1000_command(u32 bus, u32 device, u32 function, u32 command_s
     return pci_read32(bus, device, function, 0x04U);
 }
 
+static u32 enable_nvme_command(u32 bus, u32 device, u32 function, u32 command_status)
+{
+    u32 command = command_status & 0xFFFFU;
+    u32 status = command_status & 0xFFFF0000U;
+    command |= X86_64_PCI_COMMAND_NVME_REQUIRED;
+    pci_write32(bus, device, function, 0x04U, status | command);
+    return pci_read32(bus, device, function, 0x04U);
+}
+
 static void clear_device_ref(struct x86_64_pci_device_ref *device)
 {
     device->bus = 0U;
@@ -297,6 +308,8 @@ static void inspect_storage_function(struct x86_64_pci_state *state,
                                      u32 bar5,
                                      u32 interrupt_reg)
 {
+    u32 enabled_command_status = command_status;
+
     state->storage_controllers++;
 
     if ((subclass == X86_64_PCI_SUBCLASS_SATA) &&
@@ -319,6 +332,7 @@ static void inspect_storage_function(struct x86_64_pci_state *state,
     }
 
     if (subclass == X86_64_PCI_SUBCLASS_NVM) {
+        enabled_command_status = enable_nvme_command(bus, device, function, command_status);
         state->nvme_controllers++;
         if (state->first_nvme_found == 0U) {
             store_device_ref(&state->first_nvme,
@@ -326,7 +340,7 @@ static void inspect_storage_function(struct x86_64_pci_state *state,
                              device,
                              function,
                              id,
-                             command_status,
+                             enabled_command_status,
                              class_reg,
                              bar0,
                              bar1,
@@ -1213,8 +1227,12 @@ void x86_64_pci_apply_e1000_mmio_mapping(const struct x86_64_paging_builder_stat
 
     if ((state->network_mmio_ready != 0U) &&
         (builder->ahci_mmio_mapped != 0U) &&
-        (builder->ahci_mmio_physical_base == e1000_physical_base)) {
-        state->network_mmio_virtual_address = builder->ahci_mmio_virtual_base + e1000_offset;
+        (builder->ahci_mmio_physical_base <= e1000_physical_base) &&
+        ((e1000_physical_base + e1000_offset) <
+         (builder->ahci_mmio_physical_base + builder->ahci_mmio_bytes))) {
+        state->network_mmio_virtual_address =
+            builder->ahci_mmio_virtual_base +
+            ((u64)state->network_bar0_base - builder->ahci_mmio_physical_base);
         state->network_mmio_mapped = 1U;
     }
 

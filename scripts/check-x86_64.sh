@@ -5,14 +5,17 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CORE="$ROOT/core"
 LOG="${TMPDIR:-/tmp}/liam_os_x86_64_smoke.log"
 DISK="${TMPDIR:-/tmp}/liam_os_x86_64_smoke_disk.img"
+NVME_DISK="${TMPDIR:-/tmp}/liam_os_x86_64_smoke_nvme.img"
 
 cd "$CORE"
 make clean
 make x86_64-iso
 
-rm -f "$LOG" "$DISK"
+rm -f "$LOG" "$DISK" "$NVME_DISK"
 truncate -s 64M "$DISK"
+truncate -s 64M "$NVME_DISK"
 export DISK
+export NVME_DISK
 
 printf '%s\n' 'Running x86_64 QEMU smoke test...'
 printf 'Smoke log: %s\n' "$LOG"
@@ -80,7 +83,9 @@ timeout 220s sh -c '
     -device e1000,netdev=net0 \
     -device ich9-ahci,id=ahci \
     -drive if=none,id=liamdisk,file="$DISK",format=raw \
-    -device ide-hd,drive=liamdisk,bus=ahci.0
+    -device ide-hd,drive=liamdisk,bus=ahci.0 \
+    -drive if=none,id=liamnvme,file="$NVME_DISK",format=raw \
+    -device nvme,drive=liamnvme,serial=liamnvme0
 ' >"$LOG" 2>&1
 status=$?
 set -e
@@ -134,7 +139,7 @@ require_marker "PCI config I/O ready: 1"
 require_marker "PCI devices found: "
 require_marker "PCI storage controllers: "
 require_marker "PCI AHCI controllers: 1"
-require_marker "PCI NVMe controllers: "
+require_marker "PCI NVMe controllers: 1"
 require_marker "x86_64 network foundation online"
 require_marker "Network PCI ready: 1"
 require_marker "Network controllers: "
@@ -212,12 +217,30 @@ require_marker "x86_64 storage hardware inventory online"
 require_marker "Storage hardware initialized: 1"
 require_marker "Storage PCI ready: 1"
 require_marker "Storage AHCI controllers: 1"
+require_marker "Storage NVMe controllers: 1"
 require_marker "Storage AHCI controller found: 1"
 require_marker "Storage AHCI BAR5 raw: 0x"
 require_marker "Storage AHCI MMIO base: 0x"
 require_marker "Storage AHCI MMIO virtual: 0x"
 require_marker "Storage AHCI MMIO BAR ready: 1"
 require_marker "Storage AHCI MMIO mapped: 1"
+require_marker "Storage NVMe controller found: 1"
+require_marker "Storage NVMe BAR0 raw: 0x"
+require_marker "Storage NVMe BAR1 raw: 0x"
+require_marker "Storage NVMe BAR0 memory: 1"
+require_marker "Storage NVMe BAR0 64-bit: 1"
+require_marker "Storage NVMe memory space enabled: 1"
+require_marker "Storage NVMe bus master enabled: 1"
+require_marker "Storage NVMe MMIO base: 0x"
+require_marker "Storage NVMe MMIO virtual: 0x"
+require_marker "Storage NVMe MMIO BAR ready: 1"
+require_marker "Storage NVMe MMIO mapped: 1"
+require_marker "Storage NVMe registers read: 1"
+require_marker "Storage NVMe CAP: 0x"
+require_marker "Storage NVMe VS: 0x"
+require_marker "Storage NVMe CSTS: 0x"
+require_marker "Storage NVMe CSTS ready: "
+require_marker "Storage NVMe discovery ready: 1"
 require_marker "x86_64 AHCI probe online"
 require_marker "AHCI initialized: 1"
 require_marker "AHCI controller found: 1"
