@@ -102,6 +102,13 @@ static void report_block_state(const struct x86_64_block_state *state)
     x86_64_serial_write_u32("Block write sectors: ", state->write_sectors);
     x86_64_serial_write_u32("Block write ok: ", state->write_ok);
     x86_64_serial_write_u32("Block write unsupported: ", state->write_unsupported);
+    x86_64_serial_write_u32("Block cache entries: ", state->cache_entries);
+    x86_64_serial_write_u32("Block cache valid entries: ", state->cache_valid_entries);
+    x86_64_serial_write_u32("Block cache dirty entries: ", state->cache_dirty_entries);
+    x86_64_serial_write_u32("Block cache read hits: ", state->cache_read_hits);
+    x86_64_serial_write_u32("Block cache read misses: ", state->cache_read_misses);
+    x86_64_serial_write_u32("Block cache write updates: ", state->cache_write_updates);
+    x86_64_serial_write_u32("Block cache dirty tracking: ", state->cache_dirty_tracking);
     x86_64_serial_write_u32("Block driver ready: ", state->driver_ready);
 }
 
@@ -666,6 +673,7 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
                                            &ahci_block_context,
                                            ahci_block_read_sector,
                                            ahci_block_write_sector);
+        (void)x86_64_block_read_sector(0U, 0ULL, block_smoke_sector);
         (void)x86_64_block_read_sector(0U, 0ULL, block_smoke_sector);
     }
     block_state = *x86_64_block_get_state();

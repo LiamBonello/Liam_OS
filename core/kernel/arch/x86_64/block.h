@@ -5,6 +5,7 @@
 
 #define X86_64_BLOCK_SECTOR_SIZE 512U
 #define X86_64_BLOCK_MAX_DEVICES 4U
+#define X86_64_BLOCK_CACHE_ENTRIES 4U
 #define X86_64_BLOCK_DEVICE_ID_NONE 0xFFFFFFFFU
 
 struct x86_64_block_device;
@@ -36,6 +37,13 @@ struct x86_64_block_state {
     u32 write_sectors;
     u32 write_ok;
     u32 write_unsupported;
+    u32 cache_entries;
+    u32 cache_valid_entries;
+    u32 cache_dirty_entries;
+    u32 cache_read_hits;
+    u32 cache_read_misses;
+    u32 cache_write_updates;
+    u32 cache_dirty_tracking;
     u32 driver_ready;
 };
 
