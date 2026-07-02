@@ -87,13 +87,18 @@ _start:
     lea rsi, [rel ps2_failed_text]
     mov edx, ps2_failed_text_len
     syscall
-    jmp .exit_success
+    jmp .exit_failure
 
 .failed:
     mov eax, LIAM_SYSCALL_WRITE
     mov edi, LIAM_STDOUT
     lea rsi, [rel failed_text]
     mov edx, failed_text_len
+    syscall
+
+.exit_failure:
+    mov eax, LIAM_SYSCALL_EXIT
+    mov edi, 1
     syscall
 
 .exit_success:
