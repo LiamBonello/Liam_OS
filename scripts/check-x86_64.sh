@@ -76,6 +76,8 @@ timeout 220s sh -c '
     -device qemu-xhci,id=xhci \
     -device usb-kbd,bus=xhci.0 \
     -device usb-mouse,bus=xhci.0 \
+    -netdev user,id=net0 \
+    -device e1000,netdev=net0 \
     -device ich9-ahci,id=ahci \
     -drive if=none,id=liamdisk,file="$DISK",format=raw \
     -device ide-hd,drive=liamdisk,bus=ahci.0
@@ -126,6 +128,18 @@ require_marker "PCI devices found: "
 require_marker "PCI storage controllers: "
 require_marker "PCI AHCI controllers: 1"
 require_marker "PCI NVMe controllers: "
+require_marker "x86_64 network foundation online"
+require_marker "Network PCI ready: 1"
+require_marker "Network controllers: 1"
+require_marker "Network ethernet controllers: 1"
+require_marker "Network e1000 controllers: 1"
+require_marker "Network controller found: 1"
+require_marker "Network ethernet found: 1"
+require_marker "Network e1000 ready: 1"
+require_marker "Network BAR0 raw: 0x"
+require_marker "Network MAC inventory ready: 1"
+require_marker "Network link state known: 1"
+require_marker "Network driver foundation ready: 1"
 require_marker "x86_64 USB HID foundation online"
 require_marker "USB HID PCI ready: 1"
 require_marker "USB HID controllers: "
