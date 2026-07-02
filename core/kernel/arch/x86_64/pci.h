@@ -50,8 +50,15 @@ struct x86_64_pci_state {
     u32 network_interrupt_line;
     u32 network_interrupt_pin;
     u32 network_pci_transport_ready;
+    u32 network_register_io_ready;
+    u32 network_registers_read;
+    u32 network_ctrl_register;
+    u32 network_status_register;
+    u32 network_mac_low;
+    u32 network_mac_high;
     u32 network_mac_ready;
     u32 network_link_state_known;
+    u32 network_link_up;
     u32 network_driver_foundation_ready;
     u32 serial_bus_controllers;
     u32 usb_controllers;
