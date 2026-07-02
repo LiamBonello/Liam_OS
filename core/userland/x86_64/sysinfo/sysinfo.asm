@@ -96,7 +96,7 @@ capabilities_text:
     db "capabilities: syscall, vfs, exec, scheduler, framebuffer, timer, keyboard, input-events", 10
 capabilities_text_len equ $ - capabilities_text
 limits_text:
-    db "storage: read-only VFS with volatile session file; persistent storage unavailable", 10
+    db "storage: embedded VFS, volatile /tmp session file, LiamFS /etc/liam.conf", 10
 limits_text_len equ $ - limits_text
 newline_text:
     db 10

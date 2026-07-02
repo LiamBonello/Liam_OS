@@ -101,11 +101,13 @@ static const char x86_64_vfs_file_version[] =
 static const char x86_64_vfs_file_desktop_config[] =
     "desktop.session=/bin/sessiond\n"
     "desktop.compositor=/bin/windowd-service\n"
-    "desktop.login=planned\n";
+    "desktop.login=placeholder-no-auth\n";
 
 static const char x86_64_vfs_file_storage_config[] =
     "storage.ramfs=enabled\n"
-    "storage.persistent=planned\n";
+    "storage.block=ahci0\n"
+    "storage.persistent=liamfs\n"
+    "storage.posix=not-claimed\n";
 
 static const char x86_64_vfs_file_help[] =
     "Available commands:\n"

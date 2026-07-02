@@ -32,7 +32,6 @@ Current core services:
 
 - The framebuffer must expose width, height, pitch, bpp, RGB format, and mapped virtual address diagnostics.
 - Window presentation must go through `x86_64_desktop_services_present_system_window`.
-- `x86_64_desktop_services_present_demo_window` is a temporary compatibility alias and should be removed once all call sites are converted.
 - The window present syscall returns `1` only after the system window has actually been drawn.
 
 ## Input Contract
@@ -50,13 +49,16 @@ Current core services:
 
 ## Storage Contract
 
-Current storage is intentionally limited:
+Current storage is intentionally small but block-backed on x86_64:
 
 - read-only embedded VFS for system files and executables
 - volatile `/tmp/session.txt` RAM-backed session file
-- no persistent storage yet
+- AHCI-backed block device 0 with single-sector read and write smoke coverage
+- fixed-size block cache with read hit/miss diagnostics
+- LiamFS persistent filesystem with superblock, fixed inode table, root directory, create/read/write/delete file smoke coverage, and directory create/list smoke coverage
+- `/etc/liam.conf` exposed through the VFS and validated by `/bin/storaged`
 
-Desktop work may rely on session storage for smoke/status checks, but user-facing desktop features should not imply persistence until a real writable filesystem or block-backed store exists.
+LiamFS is not POSIX and should not be described as POSIX-compatible. It is the current persistent x86_64 configuration store, not a general-purpose production filesystem.
 
 ## Desktop Session Contract
 
@@ -64,6 +66,7 @@ Desktop work may rely on session storage for smoke/status checks, but user-facin
 
 `/bin/sessiond` currently owns:
 
+- starting the desktop compositor/window service through the spawn syscall
 - reporting desktop readiness once at startup
 - presenting the system window once at startup
 - reporting `sessiond: ready` once startup succeeds
@@ -85,4 +88,4 @@ Current Phase 2 applications:
 
 Each Phase 2 application must remain covered by `make check`. The smoke test launches every app, waits for clean exit, and requires its app-specific `: ready` marker before the desktop session is started.
 
-The next desktop milestone is to add real background user scheduling so `/bin/sessiond` can start through `service /bin/sessiond`, keep running while `/bin/init` remains interactive, and eventually supervise required services itself.
+The next desktop milestone is true background user scheduling so services spawned by `/bin/sessiond` run independently while the session remains foreground.
