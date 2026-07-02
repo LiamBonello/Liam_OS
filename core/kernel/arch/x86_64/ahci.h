@@ -45,5 +45,9 @@ struct x86_64_ahci_state {
 
 void x86_64_ahci_probe(struct x86_64_ahci_state *state,
                        const struct x86_64_storage_hw_state *storage);
+u32 x86_64_ahci_read_sector(struct x86_64_ahci_state *state,
+                            const struct x86_64_storage_hw_state *storage,
+                            u64 lba,
+                            void *buffer);
 
 #endif

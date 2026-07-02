@@ -1,4 +1,5 @@
 #include "ahci.h"
+#include "block.h"
 #include "boot_context.h"
 #include "console.h"
 #include "cpuid.h"
@@ -50,6 +51,40 @@ static void report_ahci_state(const struct x86_64_ahci_state *state)
     x86_64_serial_write_u32("AHCI command engine started: ", state->command_engine_started);
     x86_64_serial_write_u32("AHCI command engine ready: ", state->command_engine_ready);
     x86_64_serial_write_u32("AHCI driver ready: ", state->driver_ready);
+}
+
+struct x86_64_ahci_block_context {
+    struct x86_64_ahci_state *ahci;
+    const struct x86_64_storage_hw_state *storage;
+};
+
+static u8 block_smoke_sector[X86_64_BLOCK_SECTOR_SIZE];
+
+static u32 ahci_block_read_sector(void *context, u64 lba, void *buffer)
+{
+    struct x86_64_ahci_block_context *ahci_context =
+        (struct x86_64_ahci_block_context *)context;
+    if (ahci_context == (struct x86_64_ahci_block_context *)0) {
+        return 0U;
+    }
+
+    return x86_64_ahci_read_sector(ahci_context->ahci,
+                                   ahci_context->storage,
+                                   lba,
+                                   buffer);
+}
+
+static void report_block_state(const struct x86_64_block_state *state)
+{
+    x86_64_serial_write_line("x86_64 block layer online");
+    x86_64_serial_write_u32("Block devices registered: ", state->devices_registered);
+    x86_64_serial_write_u32("Block boot device id: ", state->boot_device_id);
+    x86_64_serial_write_u32("Block sector size: ", state->sector_size);
+    x86_64_serial_write_u32("Block read requests: ", state->read_requests);
+    x86_64_serial_write_u32("Block read sectors: ", state->read_sectors);
+    x86_64_serial_write_u32("Block read ok: ", state->read_ok);
+    x86_64_serial_write_u32("Block write supported: ", state->write_supported);
+    x86_64_serial_write_u32("Block driver ready: ", state->driver_ready);
 }
 
 static void report_boot_summary(const struct x86_64_boot_summary *summary)
@@ -568,6 +603,8 @@ static void report_descriptor_summary(const struct x86_64_idt_state *idt_state,
 void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
 {
     struct x86_64_ahci_state ahci_state;
+    struct x86_64_ahci_block_context ahci_block_context;
+    struct x86_64_block_state block_state;
     struct x86_64_boot_context context;
     struct x86_64_cpuid_state cpuid_state;
     struct x86_64_desktop_services_state desktop_services_state;
@@ -601,6 +638,20 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     x86_64_paging_builder_activate(&paging_activation, &paging_builder);
     x86_64_storage_hw_apply_ahci_mapping(&storage_hw_state, &paging_builder);
     x86_64_ahci_probe(&ahci_state, &storage_hw_state);
+    x86_64_block_init(&block_state);
+    ahci_block_context.ahci = &ahci_state;
+    ahci_block_context.storage = &storage_hw_state;
+    if (ahci_state.driver_ready != 0U) {
+        (void)x86_64_block_register_device(0U,
+                                           X86_64_BLOCK_SECTOR_SIZE,
+                                           0U,
+                                           &ahci_block_context,
+                                           ahci_block_read_sector,
+                                           (x86_64_block_write_sector_fn)0);
+        (void)x86_64_block_read_sector(0U, 0ULL, block_smoke_sector);
+    }
+    block_state = *x86_64_block_get_state();
+    storage_hw_state.block_driver_ready = block_state.driver_ready;
     x86_64_framebuffer_init(&framebuffer_state, &context.boot_info, &paging_builder);
     x86_64_framebuffer_run_smoke(&framebuffer_state);
     x86_64_heap_init(&heap_state, &paging_plan);
@@ -625,6 +676,7 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     report_pci_state(&pci_state);
     report_storage_hw_state(&storage_hw_state);
     report_ahci_state(&ahci_state);
+    report_block_state(&block_state);
     x86_64_user_mode_start_init(&user_mode_state, &paging_builder, 1U);
 
     x86_64_console_write_at("Liam_OS x86_64 kernel diagnostics", 0, 0);

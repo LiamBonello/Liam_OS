@@ -254,7 +254,27 @@ static u32 sector_is_zeroed(u64 page)
     return 1U;
 }
 
-static void prepare_read_dma_ext_command(struct x86_64_ahci_state *state)
+static void copy_bytes(void *dest, const void *src, usize size)
+{
+    u8 *dest_bytes = (u8 *)dest;
+    const u8 *src_bytes = (const u8 *)src;
+    for (usize i = 0U; i < size; ++i) {
+        dest_bytes[i] = src_bytes[i];
+    }
+}
+
+static void reset_read_request_state(struct x86_64_ahci_state *state)
+{
+    state->read_slot_ready = 0U;
+    state->read_command_prepared = 0U;
+    state->read_command_issued = 0U;
+    state->read_command_completed = 0U;
+    state->read_sector_ready = 0U;
+    state->read_sector_zeroed = 0U;
+    state->read_error = 0U;
+}
+
+static void prepare_read_dma_ext_command(struct x86_64_ahci_state *state, u64 lba)
 {
     struct x86_64_ahci_command_header *header =
         (struct x86_64_ahci_command_header *)state->command_list_page;
@@ -286,7 +306,13 @@ static void prepare_read_dma_ext_command(struct x86_64_ahci_state *state)
     table[0] = X86_64_AHCI_FIS_TYPE_REG_H2D;
     table[1] = 0x80U;
     table[2] = X86_64_AHCI_ATA_CMD_READ_DMA_EXT;
-    table[7] = 1U << 6U;
+    table[4] = (u8)(lba & 0xFFULL);
+    table[5] = (u8)((lba >> 8U) & 0xFFULL);
+    table[6] = (u8)((lba >> 16U) & 0xFFULL);
+    table[7] = (u8)(1U << 6U);
+    table[8] = (u8)((lba >> 24U) & 0xFFULL);
+    table[9] = (u8)((lba >> 32U) & 0xFFULL);
+    table[10] = (u8)((lba >> 40U) & 0xFFULL);
     table[12] = 1U;
     table[13] = 0U;
 
@@ -379,9 +405,33 @@ static void report_read_smoke(const struct x86_64_ahci_state *state)
 static void run_read_smoke(struct x86_64_ahci_state *state,
                            const struct x86_64_storage_hw_state *storage)
 {
-    prepare_read_dma_ext_command(state);
+    reset_read_request_state(state);
+    prepare_read_dma_ext_command(state, 0ULL);
     issue_read_dma_ext_command(state, storage);
     report_read_smoke(state);
+}
+
+u32 x86_64_ahci_read_sector(struct x86_64_ahci_state *state,
+                            const struct x86_64_storage_hw_state *storage,
+                            u64 lba,
+                            void *buffer)
+{
+    if ((state == (struct x86_64_ahci_state *)0) ||
+        (storage == (const struct x86_64_storage_hw_state *)0) ||
+        (buffer == (void *)0) ||
+        (state->command_engine_ready == 0U)) {
+        return 0U;
+    }
+
+    reset_read_request_state(state);
+    prepare_read_dma_ext_command(state, lba);
+    issue_read_dma_ext_command(state, storage);
+    if ((state->read_sector_ready == 0U) || (state->read_error != 0U)) {
+        return 0U;
+    }
+
+    copy_bytes(buffer, (const void *)state->dma_buffer_page, X86_64_AHCI_SECTOR_BYTES);
+    return 1U;
 }
 
 void x86_64_ahci_probe(struct x86_64_ahci_state *state,
