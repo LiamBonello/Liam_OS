@@ -73,6 +73,9 @@ timeout 220s sh -c '
     -serial stdio \
     -boot d \
     -cdrom build/x86_64/liam_os_x86_64.iso \
+    -device qemu-xhci,id=xhci \
+    -device usb-kbd,bus=xhci.0 \
+    -device usb-mouse,bus=xhci.0 \
     -device ich9-ahci,id=ahci \
     -drive if=none,id=liamdisk,file="$DISK",format=raw \
     -device ide-hd,drive=liamdisk,bus=ahci.0
@@ -123,6 +126,15 @@ require_marker "PCI devices found: "
 require_marker "PCI storage controllers: "
 require_marker "PCI AHCI controllers: 1"
 require_marker "PCI NVMe controllers: "
+require_marker "x86_64 USB HID foundation online"
+require_marker "USB HID PCI ready: 1"
+require_marker "USB HID controllers: 1"
+require_marker "USB HID xHCI controllers: 1"
+require_marker "USB HID controller found: 1"
+require_marker "USB HID xHCI ready: 1"
+require_marker "USB HID boot keyboard path ready: 1"
+require_marker "USB HID boot mouse path ready: 1"
+require_marker "USB HID driver foundation ready: 1"
 require_marker "x86_64 storage hardware inventory online"
 require_marker "Storage hardware initialized: 1"
 require_marker "Storage PCI ready: 1"
