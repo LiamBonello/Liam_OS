@@ -1,6 +1,7 @@
 #include "storage_hw.h"
 #include "console.h"
 #include "paging_builder.h"
+#include "pmm.h"
 
 #define X86_64_PCI_CONFIG_ADDRESS 0x0CF8U
 #define X86_64_PCI_CONFIG_DATA 0x0CFCU
@@ -30,8 +31,30 @@
 #define X86_64_HDA_REG_STATESTS 0x000EU
 #define X86_64_HDA_REG_INTCTL 0x0020U
 #define X86_64_HDA_REG_INTSTS 0x0024U
+#define X86_64_HDA_REG_CORBLBASE 0x0040U
+#define X86_64_HDA_REG_CORBUBASE 0x0044U
+#define X86_64_HDA_REG_CORBWP 0x0048U
+#define X86_64_HDA_REG_CORBRP 0x004AU
+#define X86_64_HDA_REG_CORBCTL 0x004CU
+#define X86_64_HDA_REG_CORBSTS 0x004DU
 #define X86_64_HDA_REG_CORBSIZE 0x004EU
+#define X86_64_HDA_REG_RIRBLBASE 0x0050U
+#define X86_64_HDA_REG_RIRBUBASE 0x0054U
+#define X86_64_HDA_REG_RIRBWP 0x0058U
+#define X86_64_HDA_REG_RINTCNT 0x005AU
+#define X86_64_HDA_REG_RIRBCTL 0x005CU
+#define X86_64_HDA_REG_RIRBSTS 0x005DU
 #define X86_64_HDA_REG_RIRBSIZE 0x005EU
+#define X86_64_HDA_GCTL_CRST 0x00000001U
+#define X86_64_HDA_CORBRP_RESET 0x8000U
+#define X86_64_HDA_RIRBWP_RESET 0x8000U
+#define X86_64_HDA_CORBCTL_RUN 0x02U
+#define X86_64_HDA_RIRBCTL_RUN 0x02U
+#define X86_64_HDA_RING_SIZE_256 0x02U
+#define X86_64_HDA_RING_ENTRIES 256U
+#define X86_64_HDA_CODEC_PROBE_CORB_INDEX 1U
+#define X86_64_HDA_CODEC_VENDOR_ID_VERB 0x000F0000U
+#define X86_64_HDA_SPIN_LIMIT 100000U
 
 struct x86_64_hda_audio_state {
     u32 pci_ready;
@@ -66,6 +89,25 @@ struct x86_64_hda_audio_state {
     u32 corb_size;
     u32 rirb_size;
     u32 codec_status_known;
+    u32 controller_reset_attempted;
+    u32 controller_reset_ready;
+    u64 corb_page;
+    u64 rirb_page;
+    u32 corb_entries;
+    u32 rirb_entries;
+    u32 ring_pages_allocated;
+    u32 corb_base_programmed;
+    u32 rirb_base_programmed;
+    u32 corb_size_selected;
+    u32 rirb_size_selected;
+    u32 corb_read_pointer_reset;
+    u32 rirb_write_pointer_reset;
+    u32 corb_running;
+    u32 rirb_running;
+    u32 command_ring_ready;
+    u32 codec_probe_command_issued;
+    u32 codec_response_observed;
+    u32 codec_vendor_response;
     u32 driver_foundation_ready;
 };
 
@@ -127,6 +169,24 @@ static u64 nvme_bar_base(u32 bar0, u32 bar1)
     return base;
 }
 
+static u32 lower32(u64 value)
+{
+    return (u32)(value & 0xFFFFFFFFULL);
+}
+
+static u32 upper32(u64 value)
+{
+    return (u32)((value >> 32U) & 0xFFFFFFFFULL);
+}
+
+static void clear_page(u64 page)
+{
+    u8 *bytes = (u8 *)page;
+    for (usize i = 0U; i < X86_64_PAGE_SIZE; ++i) {
+        bytes[i] = 0U;
+    }
+}
+
 static u32 mmio_in_builder_window(const struct x86_64_paging_builder_state *builder,
                                   u64 physical_address)
 {
@@ -156,6 +216,27 @@ static u32 mmio_read32(u64 mmio_base, u32 register_offset)
     return *register32;
 }
 
+static void mmio_write8(u64 mmio_base, u32 register_offset, u8 value)
+{
+    volatile u8 *register8 = (volatile u8 *)(mmio_base + (u64)register_offset);
+    *register8 = value;
+    __asm__ volatile ("" ::: "memory");
+}
+
+static void mmio_write16(u64 mmio_base, u32 register_offset, u16 value)
+{
+    volatile u16 *register16 = (volatile u16 *)(mmio_base + (u64)register_offset);
+    *register16 = value;
+    __asm__ volatile ("" ::: "memory");
+}
+
+static void mmio_write32(u64 mmio_base, u32 register_offset, u32 value)
+{
+    volatile u32 *register32 = (volatile u32 *)(mmio_base + (u64)register_offset);
+    *register32 = value;
+    __asm__ volatile ("" ::: "memory");
+}
+
 static void clear_audio_state(void)
 {
     u8 *bytes = (u8 *)&audio_state;
@@ -171,6 +252,36 @@ static u32 enable_pci_memory_bus_master(u32 bus, u32 device, u32 function, u32 c
     command |= X86_64_PCI_COMMAND_MEMORY_SPACE | X86_64_PCI_COMMAND_BUS_MASTER;
     pci_write32(bus, device, function, 0x04U, status | command);
     return pci_read32(bus, device, function, 0x04U);
+}
+
+static u32 hda_wait32(u32 register_offset, u32 mask, u32 expected)
+{
+    for (u32 i = 0U; i < X86_64_HDA_SPIN_LIMIT; ++i) {
+        if ((mmio_read32(audio_state.mmio_virtual_address, register_offset) & mask) == expected) {
+            return 1U;
+        }
+    }
+    return 0U;
+}
+
+static u32 hda_wait16(u32 register_offset, u16 mask, u16 expected)
+{
+    for (u32 i = 0U; i < X86_64_HDA_SPIN_LIMIT; ++i) {
+        if ((mmio_read16(audio_state.mmio_virtual_address, register_offset) & mask) == expected) {
+            return 1U;
+        }
+    }
+    return 0U;
+}
+
+static u32 hda_wait8(u32 register_offset, u8 mask, u8 expected)
+{
+    for (u32 i = 0U; i < X86_64_HDA_SPIN_LIMIT; ++i) {
+        if ((mmio_read8(audio_state.mmio_virtual_address, register_offset) & mask) == expected) {
+            return 1U;
+        }
+    }
+    return 0U;
 }
 
 static void audio_scan_pci(void)
@@ -268,6 +379,154 @@ static void audio_read_hda_registers(void)
     audio_state.rirb_size = mmio_read8(audio_state.mmio_virtual_address, X86_64_HDA_REG_RIRBSIZE);
     audio_state.registers_read = 1U;
     audio_state.codec_status_known = 1U;
+}
+
+static void audio_reset_controller(void)
+{
+    u32 gctl;
+
+    if ((audio_state.registers_read == 0U) ||
+        (audio_state.mmio_virtual_address == 0ULL)) {
+        return;
+    }
+
+    audio_state.controller_reset_attempted = 1U;
+    gctl = mmio_read32(audio_state.mmio_virtual_address, X86_64_HDA_REG_GCTL);
+    mmio_write32(audio_state.mmio_virtual_address, X86_64_HDA_REG_GCTL, gctl & ~X86_64_HDA_GCTL_CRST);
+    (void)hda_wait32(X86_64_HDA_REG_GCTL, X86_64_HDA_GCTL_CRST, 0U);
+    mmio_write32(audio_state.mmio_virtual_address, X86_64_HDA_REG_GCTL, gctl | X86_64_HDA_GCTL_CRST);
+    audio_state.controller_reset_ready =
+        hda_wait32(X86_64_HDA_REG_GCTL, X86_64_HDA_GCTL_CRST, X86_64_HDA_GCTL_CRST);
+    audio_state.global_control = mmio_read32(audio_state.mmio_virtual_address, X86_64_HDA_REG_GCTL);
+    audio_state.state_status = mmio_read16(audio_state.mmio_virtual_address, X86_64_HDA_REG_STATESTS);
+}
+
+static void audio_allocate_command_rings(void)
+{
+    if ((audio_state.corb_page != 0ULL) &&
+        (audio_state.rirb_page != 0ULL)) {
+        audio_state.ring_pages_allocated = 1U;
+        return;
+    }
+
+    audio_state.corb_page = x86_64_pmm_alloc_page();
+    audio_state.rirb_page = x86_64_pmm_alloc_page();
+    if ((audio_state.corb_page == X86_64_PMM_INVALID_PAGE) ||
+        (audio_state.rirb_page == X86_64_PMM_INVALID_PAGE)) {
+        audio_state.corb_page = 0ULL;
+        audio_state.rirb_page = 0ULL;
+        return;
+    }
+
+    clear_page(audio_state.corb_page);
+    clear_page(audio_state.rirb_page);
+    audio_state.corb_entries = X86_64_HDA_RING_ENTRIES;
+    audio_state.rirb_entries = X86_64_HDA_RING_ENTRIES;
+    audio_state.ring_pages_allocated = 1U;
+}
+
+static void audio_program_command_rings(void)
+{
+    u64 mmio = audio_state.mmio_virtual_address;
+    u32 corb_lower;
+    u32 rirb_lower;
+
+    if ((audio_state.controller_reset_ready == 0U) ||
+        (audio_state.ring_pages_allocated == 0U)) {
+        return;
+    }
+
+    mmio_write8(mmio, X86_64_HDA_REG_CORBCTL,
+                mmio_read8(mmio, X86_64_HDA_REG_CORBCTL) & (u8)~X86_64_HDA_CORBCTL_RUN);
+    mmio_write8(mmio, X86_64_HDA_REG_RIRBCTL,
+                mmio_read8(mmio, X86_64_HDA_REG_RIRBCTL) & (u8)~X86_64_HDA_RIRBCTL_RUN);
+    (void)hda_wait8(X86_64_HDA_REG_CORBCTL, X86_64_HDA_CORBCTL_RUN, 0U);
+    (void)hda_wait8(X86_64_HDA_REG_RIRBCTL, X86_64_HDA_RIRBCTL_RUN, 0U);
+
+    mmio_write16(mmio, X86_64_HDA_REG_CORBRP, X86_64_HDA_CORBRP_RESET);
+    audio_state.corb_read_pointer_reset =
+        hda_wait16(X86_64_HDA_REG_CORBRP, X86_64_HDA_CORBRP_RESET, X86_64_HDA_CORBRP_RESET);
+    mmio_write16(mmio, X86_64_HDA_REG_CORBRP, 0U);
+    audio_state.corb_read_pointer_reset =
+        ((audio_state.corb_read_pointer_reset != 0U) &&
+         (hda_wait16(X86_64_HDA_REG_CORBRP, X86_64_HDA_CORBRP_RESET, 0U) != 0U)) ? 1U : 0U;
+
+    mmio_write16(mmio, X86_64_HDA_REG_RIRBWP, X86_64_HDA_RIRBWP_RESET);
+    audio_state.rirb_write_pointer_reset =
+        hda_wait16(X86_64_HDA_REG_RIRBWP, X86_64_HDA_RIRBWP_RESET, 0U);
+
+    mmio_write32(mmio, X86_64_HDA_REG_CORBLBASE, lower32(audio_state.corb_page));
+    mmio_write32(mmio, X86_64_HDA_REG_CORBUBASE, upper32(audio_state.corb_page));
+    mmio_write32(mmio, X86_64_HDA_REG_RIRBLBASE, lower32(audio_state.rirb_page));
+    mmio_write32(mmio, X86_64_HDA_REG_RIRBUBASE, upper32(audio_state.rirb_page));
+    mmio_write8(mmio, X86_64_HDA_REG_CORBSIZE, X86_64_HDA_RING_SIZE_256);
+    mmio_write8(mmio, X86_64_HDA_REG_RIRBSIZE, X86_64_HDA_RING_SIZE_256);
+    mmio_write16(mmio, X86_64_HDA_REG_RINTCNT, 1U);
+    mmio_write16(mmio, X86_64_HDA_REG_CORBWP, 0U);
+
+    corb_lower = mmio_read32(mmio, X86_64_HDA_REG_CORBLBASE);
+    rirb_lower = mmio_read32(mmio, X86_64_HDA_REG_RIRBLBASE);
+    audio_state.corb_base_programmed =
+        ((corb_lower == lower32(audio_state.corb_page)) &&
+         (mmio_read32(mmio, X86_64_HDA_REG_CORBUBASE) == upper32(audio_state.corb_page))) ? 1U : 0U;
+    audio_state.rirb_base_programmed =
+        ((rirb_lower == lower32(audio_state.rirb_page)) &&
+         (mmio_read32(mmio, X86_64_HDA_REG_RIRBUBASE) == upper32(audio_state.rirb_page))) ? 1U : 0U;
+    audio_state.corb_size_selected =
+        ((mmio_read8(mmio, X86_64_HDA_REG_CORBSIZE) & 0x03U) == X86_64_HDA_RING_SIZE_256) ? 1U : 0U;
+    audio_state.rirb_size_selected =
+        ((mmio_read8(mmio, X86_64_HDA_REG_RIRBSIZE) & 0x03U) == X86_64_HDA_RING_SIZE_256) ? 1U : 0U;
+
+    mmio_write8(mmio, X86_64_HDA_REG_CORBCTL, X86_64_HDA_CORBCTL_RUN);
+    mmio_write8(mmio, X86_64_HDA_REG_RIRBCTL, X86_64_HDA_RIRBCTL_RUN);
+    audio_state.corb_running =
+        hda_wait8(X86_64_HDA_REG_CORBCTL, X86_64_HDA_CORBCTL_RUN, X86_64_HDA_CORBCTL_RUN);
+    audio_state.rirb_running =
+        hda_wait8(X86_64_HDA_REG_RIRBCTL, X86_64_HDA_RIRBCTL_RUN, X86_64_HDA_RIRBCTL_RUN);
+    audio_state.command_ring_ready =
+        ((audio_state.corb_base_programmed != 0U) &&
+         (audio_state.rirb_base_programmed != 0U) &&
+         (audio_state.corb_size_selected != 0U) &&
+         (audio_state.rirb_size_selected != 0U) &&
+         (audio_state.corb_read_pointer_reset != 0U) &&
+         (audio_state.rirb_write_pointer_reset != 0U) &&
+         (audio_state.corb_running != 0U) &&
+         (audio_state.rirb_running != 0U)) ? 1U : 0U;
+}
+
+static void audio_probe_codec_command_path(void)
+{
+    volatile u32 *corb;
+    volatile u32 *rirb;
+    u64 mmio = audio_state.mmio_virtual_address;
+
+    if (audio_state.command_ring_ready == 0U) {
+        return;
+    }
+
+    corb = (volatile u32 *)audio_state.corb_page;
+    rirb = (volatile u32 *)audio_state.rirb_page;
+    corb[X86_64_HDA_CODEC_PROBE_CORB_INDEX] = X86_64_HDA_CODEC_VENDOR_ID_VERB;
+    __asm__ volatile ("" ::: "memory");
+    mmio_write16(mmio, X86_64_HDA_REG_CORBWP, X86_64_HDA_CODEC_PROBE_CORB_INDEX);
+    audio_state.codec_probe_command_issued =
+        (mmio_read16(mmio, X86_64_HDA_REG_CORBWP) == X86_64_HDA_CODEC_PROBE_CORB_INDEX) ? 1U : 0U;
+
+    for (u32 i = 0U; i < X86_64_HDA_SPIN_LIMIT; ++i) {
+        if ((mmio_read16(mmio, X86_64_HDA_REG_RIRBWP) & 0x00FFU) != 0U) {
+            audio_state.codec_vendor_response = rirb[0];
+            audio_state.codec_response_observed = 1U;
+            break;
+        }
+    }
+}
+
+static void audio_initialize_hda_command_engine(void)
+{
+    audio_reset_controller();
+    audio_allocate_command_rings();
+    audio_program_command_rings();
+    audio_probe_codec_command_path();
     audio_state.driver_foundation_ready =
         ((audio_state.controller_found != 0U) &&
          (audio_state.mmio_bar_ready != 0U) &&
@@ -276,7 +535,10 @@ static void audio_read_hda_registers(void)
          (audio_state.bus_master_enabled != 0U) &&
          (audio_state.registers_read != 0U) &&
          (audio_state.global_capabilities != 0U) &&
-         (audio_state.version_major != 0U)) ? 1U : 0U;
+         (audio_state.version_major != 0U) &&
+         (audio_state.controller_reset_ready != 0U) &&
+         (audio_state.command_ring_ready != 0U) &&
+         (audio_state.codec_probe_command_issued != 0U)) ? 1U : 0U;
 }
 
 static void audio_apply_mapping_and_report(const struct x86_64_paging_builder_state *builder)
@@ -291,6 +553,7 @@ static void audio_apply_mapping_and_report(const struct x86_64_paging_builder_st
             (audio_state.mmio_base - builder->ahci_mmio_physical_base);
         audio_state.mmio_mapped = 1U;
         audio_read_hda_registers();
+        audio_initialize_hda_command_engine();
     }
 
     x86_64_serial_write_line("x86_64 audio foundation online");
@@ -326,6 +589,25 @@ static void audio_apply_mapping_and_report(const struct x86_64_paging_builder_st
     x86_64_serial_write_u32("Audio HDA CORB size register: ", audio_state.corb_size);
     x86_64_serial_write_u32("Audio HDA RIRB size register: ", audio_state.rirb_size);
     x86_64_serial_write_u32("Audio HDA codec status known: ", audio_state.codec_status_known);
+    x86_64_serial_write_u32("Audio HDA controller reset attempted: ", audio_state.controller_reset_attempted);
+    x86_64_serial_write_u32("Audio HDA controller reset ready: ", audio_state.controller_reset_ready);
+    x86_64_serial_write_hex64("Audio HDA CORB page: 0x", audio_state.corb_page);
+    x86_64_serial_write_hex64("Audio HDA RIRB page: 0x", audio_state.rirb_page);
+    x86_64_serial_write_u32("Audio HDA CORB entries: ", audio_state.corb_entries);
+    x86_64_serial_write_u32("Audio HDA RIRB entries: ", audio_state.rirb_entries);
+    x86_64_serial_write_u32("Audio HDA ring pages allocated: ", audio_state.ring_pages_allocated);
+    x86_64_serial_write_u32("Audio HDA CORB base programmed: ", audio_state.corb_base_programmed);
+    x86_64_serial_write_u32("Audio HDA RIRB base programmed: ", audio_state.rirb_base_programmed);
+    x86_64_serial_write_u32("Audio HDA CORB size selected: ", audio_state.corb_size_selected);
+    x86_64_serial_write_u32("Audio HDA RIRB size selected: ", audio_state.rirb_size_selected);
+    x86_64_serial_write_u32("Audio HDA CORB read pointer reset: ", audio_state.corb_read_pointer_reset);
+    x86_64_serial_write_u32("Audio HDA RIRB write pointer reset: ", audio_state.rirb_write_pointer_reset);
+    x86_64_serial_write_u32("Audio HDA CORB running: ", audio_state.corb_running);
+    x86_64_serial_write_u32("Audio HDA RIRB running: ", audio_state.rirb_running);
+    x86_64_serial_write_u32("Audio HDA command ring ready: ", audio_state.command_ring_ready);
+    x86_64_serial_write_u32("Audio HDA codec probe command issued: ", audio_state.codec_probe_command_issued);
+    x86_64_serial_write_u32("Audio HDA codec response observed: ", audio_state.codec_response_observed);
+    x86_64_serial_write_hex32("Audio HDA codec vendor response: 0x", audio_state.codec_vendor_response);
     x86_64_serial_write_u32("Audio driver foundation ready: ", audio_state.driver_foundation_ready);
 }
 
