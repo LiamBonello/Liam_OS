@@ -50,6 +50,9 @@
 #define X86_64_HDA_RIRBWP_RESET 0x8000U
 #define X86_64_HDA_CORBCTL_RUN 0x02U
 #define X86_64_HDA_RIRBCTL_RUN 0x02U
+#define X86_64_HDA_CORBSTS_MEMORY_ERROR 0x01U
+#define X86_64_HDA_RIRBSTS_RESPONSE_INTERRUPT 0x01U
+#define X86_64_HDA_RIRBSTS_OVERRUN 0x04U
 #define X86_64_HDA_RING_SIZE_256 0x02U
 #define X86_64_HDA_RING_ENTRIES 256U
 #define X86_64_HDA_VERB_GET_PARAMETER 0xF00U
@@ -97,6 +100,8 @@ struct x86_64_hda_audio_state {
     u32 controller_reset_ready;
     u64 corb_page;
     u64 rirb_page;
+    u64 corb_virtual_address;
+    u64 rirb_virtual_address;
     u32 corb_entries;
     u32 rirb_entries;
     u32 ring_pages_allocated;
@@ -198,7 +203,7 @@ static u32 upper32(u64 value)
 
 static void clear_page(u64 page)
 {
-    u8 *bytes = (u8 *)page;
+    u8 *bytes = (u8 *)(X86_64_DIRECT_MAP_BASE + page);
     for (usize i = 0U; i < X86_64_PAGE_SIZE; ++i) {
         bytes[i] = 0U;
     }
@@ -435,6 +440,8 @@ static void audio_allocate_command_rings(void)
         return;
     }
 
+    audio_state.corb_virtual_address = X86_64_DIRECT_MAP_BASE + audio_state.corb_page;
+    audio_state.rirb_virtual_address = X86_64_DIRECT_MAP_BASE + audio_state.rirb_page;
     clear_page(audio_state.corb_page);
     clear_page(audio_state.rirb_page);
     audio_state.corb_entries = X86_64_HDA_RING_ENTRIES;
@@ -523,42 +530,71 @@ static u32 audio_codec_address_from_state(void)
 
 static u32 audio_issue_codec_verb(u32 codec, u32 node, u32 verb, u32 payload, u32 *response)
 {
-    volatile u32 *corb = (volatile u32 *)audio_state.corb_page;
-    volatile u32 *rirb = (volatile u32 *)audio_state.rirb_page;
+    volatile u32 *corb = (volatile u32 *)audio_state.corb_virtual_address;
+    volatile u32 *rirb = (volatile u32 *)audio_state.rirb_virtual_address;
     u64 mmio = audio_state.mmio_virtual_address;
-    u32 old_rirb_wp;
+    u32 initial_rirb_wp;
     u32 command_index;
-    u32 response_index;
     u32 command;
+    u32 current_rirb_wp;
+    u32 response_index;
+    u32 status;
+    u32 corb_wp;
+    u32 corb_rp;
 
     if ((audio_state.command_ring_ready == 0U) ||
         (response == (u32 *)0)) {
         return 0U;
     }
 
-    old_rirb_wp = mmio_read16(mmio, X86_64_HDA_REG_RIRBWP) & 0x00FFU;
-    command_index = (mmio_read16(mmio, X86_64_HDA_REG_CORBWP) + 1U) & 0x00FFU;
-    if (command_index == 0U) {
-        command_index = 1U;
+    mmio_write8(mmio, X86_64_HDA_REG_CORBSTS, X86_64_HDA_CORBSTS_MEMORY_ERROR);
+    mmio_write8(mmio, X86_64_HDA_REG_RIRBSTS,
+                X86_64_HDA_RIRBSTS_RESPONSE_INTERRUPT | X86_64_HDA_RIRBSTS_OVERRUN);
+
+    initial_rirb_wp = mmio_read16(mmio, X86_64_HDA_REG_RIRBWP) & 0x00FFU;
+    corb_wp = mmio_read16(mmio, X86_64_HDA_REG_CORBWP) & 0x00FFU;
+    corb_rp = mmio_read16(mmio, X86_64_HDA_REG_CORBRP) & 0x00FFU;
+    if (((corb_wp + 1U) & 0x00FFU) == corb_rp) {
+        return 0U;
     }
 
+    command_index = corb_wp;
+    response_index = initial_rirb_wp;
     command = ((codec & 0x0FU) << 28U) |
               ((node & 0xFFU) << 20U) |
               ((verb & 0xFFFU) << 8U) |
               (payload & 0xFFU);
     corb[command_index] = command;
     __asm__ volatile ("" ::: "memory");
-    mmio_write16(mmio, X86_64_HDA_REG_CORBWP, (u16)command_index);
+    mmio_write16(mmio, X86_64_HDA_REG_CORBWP, (u16)((command_index + 1U) & 0x00FFU));
     audio_state.codec_commands_issued++;
     audio_state.codec_probe_command_issued = 1U;
 
     for (u32 i = 0U; i < X86_64_HDA_SPIN_LIMIT; ++i) {
-        response_index = mmio_read16(mmio, X86_64_HDA_REG_RIRBWP) & 0x00FFU;
-        if (response_index != old_rirb_wp) {
+        current_rirb_wp = mmio_read16(mmio, X86_64_HDA_REG_RIRBWP) & 0x00FFU;
+        if (current_rirb_wp != initial_rirb_wp) {
             *response = rirb[response_index * 2U];
+            x86_64_serial_write_hex32("Audio HDA rirb0: 0x", rirb[0U]);
+            x86_64_serial_write_hex32("Audio HDA rirb1: 0x", rirb[1U]);
+            x86_64_serial_write_hex32("Audio HDA rirb2: 0x", rirb[2U]);
+            status = mmio_read8(mmio, X86_64_HDA_REG_RIRBSTS);
+            if ((status & X86_64_HDA_RIRBSTS_OVERRUN) != 0U) {
+                mmio_write8(mmio, X86_64_HDA_REG_RIRBSTS,
+                            X86_64_HDA_RIRBSTS_RESPONSE_INTERRUPT | X86_64_HDA_RIRBSTS_OVERRUN);
+                return 0U;
+            }
+            mmio_write8(mmio, X86_64_HDA_REG_RIRBSTS,
+                        X86_64_HDA_RIRBSTS_RESPONSE_INTERRUPT | X86_64_HDA_RIRBSTS_OVERRUN);
             audio_state.codec_responses_observed++;
             audio_state.codec_response_observed = 1U;
             return 1U;
+        }
+
+        status = mmio_read8(mmio, X86_64_HDA_REG_RIRBSTS);
+        if ((status & X86_64_HDA_RIRBSTS_OVERRUN) != 0U) {
+            mmio_write8(mmio, X86_64_HDA_REG_RIRBSTS,
+                        X86_64_HDA_RIRBSTS_RESPONSE_INTERRUPT | X86_64_HDA_RIRBSTS_OVERRUN);
+            return 0U;
         }
     }
 
