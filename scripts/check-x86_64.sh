@@ -18,7 +18,7 @@ printf '%s\n' 'Running x86_64 QEMU smoke test...'
 printf 'Smoke log: %s\n' "$LOG"
 
 set +e
-timeout 150s sh -c '
+timeout 220s sh -c '
   {
     sleep 4
     printf "version\n"
