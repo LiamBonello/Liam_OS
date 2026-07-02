@@ -19,6 +19,11 @@ struct x86_64_liamfs_state {
     u32 file_write_ok;
     u32 file_read_ok;
     u32 file_delete_ok;
+    u32 nested_directory_ok;
+    u32 nested_file_ok;
+    u32 nested_file_read_ok;
+    u32 nonempty_directory_reject_ok;
+    u32 integrity_ok;
     u32 smoke_ok;
 };
 
