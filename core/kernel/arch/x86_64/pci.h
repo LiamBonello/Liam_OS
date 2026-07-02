@@ -5,6 +5,8 @@
 
 #define X86_64_PCI_VENDOR_NONE 0xFFFFU
 
+struct x86_64_paging_builder_state;
+
 struct x86_64_pci_device_ref {
     u8 bus;
     u8 device;
@@ -50,7 +52,10 @@ struct x86_64_pci_state {
     u32 network_interrupt_line;
     u32 network_interrupt_pin;
     u32 network_pci_transport_ready;
+    u64 network_mmio_virtual_address;
+    u32 network_mmio_mapped;
     u32 network_register_io_ready;
+    u32 network_register_mmio_ready;
     u32 network_registers_read;
     u32 network_ctrl_register;
     u32 network_status_register;
@@ -86,5 +91,6 @@ struct x86_64_pci_state {
 };
 
 void x86_64_pci_scan(struct x86_64_pci_state *state);
+void x86_64_pci_apply_e1000_mmio_mapping(const struct x86_64_paging_builder_state *builder);
 
 #endif
