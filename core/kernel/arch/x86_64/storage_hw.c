@@ -61,4 +61,6 @@ void x86_64_storage_hw_apply_ahci_mapping(struct x86_64_storage_hw_state *state,
         state->ahci_mmio_virtual_address = builder->ahci_mmio_virtual_address;
         state->ahci_mmio_mapped = 1U;
     }
+
+    x86_64_pci_apply_e1000_mmio_mapping(builder);
 }
