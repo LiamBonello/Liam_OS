@@ -9,15 +9,21 @@
 #define X86_64_PCI_MAX_DEVICE 32U
 #define X86_64_PCI_MAX_FUNCTION 8U
 #define X86_64_PCI_CLASS_STORAGE 0x01U
+#define X86_64_PCI_CLASS_NETWORK 0x02U
 #define X86_64_PCI_CLASS_SERIAL_BUS 0x0CU
 #define X86_64_PCI_SUBCLASS_SATA 0x06U
 #define X86_64_PCI_PROGIF_AHCI 0x01U
 #define X86_64_PCI_SUBCLASS_NVM 0x08U
+#define X86_64_PCI_SUBCLASS_ETHERNET 0x00U
 #define X86_64_PCI_SUBCLASS_USB 0x03U
 #define X86_64_PCI_USB_UHCI 0x00U
 #define X86_64_PCI_USB_OHCI 0x10U
 #define X86_64_PCI_USB_EHCI 0x20U
 #define X86_64_PCI_USB_XHCI 0x30U
+#define X86_64_PCI_VENDOR_INTEL 0x8086U
+#define X86_64_PCI_DEVICE_E1000_82540EM 0x100EU
+#define X86_64_PCI_DEVICE_E1000_82545EM 0x100FU
+#define X86_64_PCI_BAR_IO_SPACE 0x00000001U
 
 static inline void outl(u16 port, u32 value)
 {
@@ -82,6 +88,29 @@ static void store_device_ref(struct x86_64_pci_device_ref *device,
     device->bar5 = bar5;
 }
 
+static u32 pci_bar_is_mmio(u32 bar)
+{
+    return ((bar != 0U) && ((bar & X86_64_PCI_BAR_IO_SPACE) == 0U)) ? 1U : 0U;
+}
+
+static u32 pci_bar_is_io(u32 bar)
+{
+    return ((bar != 0U) && ((bar & X86_64_PCI_BAR_IO_SPACE) != 0U)) ? 1U : 0U;
+}
+
+static u32 pci_device_is_e1000(u32 id)
+{
+    u32 vendor = id & 0xFFFFU;
+    u32 device = (id >> 16U) & 0xFFFFU;
+
+    if (vendor != X86_64_PCI_VENDOR_INTEL) {
+        return 0U;
+    }
+
+    return ((device == X86_64_PCI_DEVICE_E1000_82540EM) ||
+            (device == X86_64_PCI_DEVICE_E1000_82545EM)) ? 1U : 0U;
+}
+
 static void inspect_storage_function(struct x86_64_pci_state *state,
                                      u32 bus,
                                      u32 device,
@@ -123,6 +152,61 @@ static void inspect_storage_function(struct x86_64_pci_state *state,
                              bar0,
                              bar5);
             state->first_nvme_found = 1U;
+        }
+    }
+}
+
+static void inspect_network_function(struct x86_64_pci_state *state,
+                                     u32 bus,
+                                     u32 device,
+                                     u32 function,
+                                     u32 id,
+                                     u32 class_reg,
+                                     u32 subclass,
+                                     u32 bar0,
+                                     u32 bar5)
+{
+    state->network_controllers++;
+
+    if (state->first_network_found == 0U) {
+        store_device_ref(&state->first_network,
+                         bus,
+                         device,
+                         function,
+                         id,
+                         class_reg,
+                         bar0,
+                         bar5);
+        state->first_network_found = 1U;
+    }
+
+    if (subclass == X86_64_PCI_SUBCLASS_ETHERNET) {
+        state->ethernet_controllers++;
+        if (state->first_ethernet_found == 0U) {
+            store_device_ref(&state->first_ethernet,
+                             bus,
+                             device,
+                             function,
+                             id,
+                             class_reg,
+                             bar0,
+                             bar5);
+            state->first_ethernet_found = 1U;
+        }
+    }
+
+    if (pci_device_is_e1000(id) != 0U) {
+        state->e1000_controllers++;
+        if (state->first_e1000_found == 0U) {
+            store_device_ref(&state->first_e1000,
+                             bus,
+                             device,
+                             function,
+                             id,
+                             class_reg,
+                             bar0,
+                             bar5);
+            state->first_e1000_found = 1U;
         }
     }
 }
@@ -214,6 +298,19 @@ static void inspect_function(struct x86_64_pci_state *state,
         return;
     }
 
+    if (class_code == X86_64_PCI_CLASS_NETWORK) {
+        inspect_network_function(state,
+                                 bus,
+                                 device,
+                                 function,
+                                 id,
+                                 class_reg,
+                                 subclass,
+                                 bar0,
+                                 bar5);
+        return;
+    }
+
     if (class_code == X86_64_PCI_CLASS_SERIAL_BUS) {
         state->serial_bus_controllers++;
         if (subclass == X86_64_PCI_SUBCLASS_USB) {
@@ -228,6 +325,24 @@ static void inspect_function(struct x86_64_pci_state *state,
                                  bar5);
         }
     }
+}
+
+static void report_network_foundation(const struct x86_64_pci_state *state)
+{
+    x86_64_serial_write_line("x86_64 network foundation online");
+    x86_64_serial_write_u32("Network PCI ready: ", state->config_io_ready);
+    x86_64_serial_write_u32("Network controllers: ", state->network_controllers);
+    x86_64_serial_write_u32("Network ethernet controllers: ", state->ethernet_controllers);
+    x86_64_serial_write_u32("Network e1000 controllers: ", state->e1000_controllers);
+    x86_64_serial_write_u32("Network controller found: ", state->first_network_found);
+    x86_64_serial_write_u32("Network ethernet found: ", state->first_ethernet_found);
+    x86_64_serial_write_u32("Network e1000 ready: ", state->first_e1000_found);
+    x86_64_serial_write_hex32("Network BAR0 raw: 0x", state->first_network.bar0);
+    x86_64_serial_write_u32("Network MMIO BAR ready: ", state->network_mmio_ready);
+    x86_64_serial_write_u32("Network IO BAR ready: ", state->network_io_ready);
+    x86_64_serial_write_u32("Network MAC inventory ready: ", state->network_mac_ready);
+    x86_64_serial_write_u32("Network link state known: ", state->network_link_state_known);
+    x86_64_serial_write_u32("Network driver foundation ready: ", state->network_driver_foundation_ready);
 }
 
 static void report_usb_hid_foundation(const struct x86_64_pci_state *state)
@@ -258,6 +373,14 @@ void x86_64_pci_scan(struct x86_64_pci_state *state)
     state->storage_controllers = 0U;
     state->ahci_controllers = 0U;
     state->nvme_controllers = 0U;
+    state->network_controllers = 0U;
+    state->ethernet_controllers = 0U;
+    state->e1000_controllers = 0U;
+    state->network_mmio_ready = 0U;
+    state->network_io_ready = 0U;
+    state->network_mac_ready = 0U;
+    state->network_link_state_known = 0U;
+    state->network_driver_foundation_ready = 0U;
     state->serial_bus_controllers = 0U;
     state->usb_controllers = 0U;
     state->usb_uhci_controllers = 0U;
@@ -266,6 +389,9 @@ void x86_64_pci_scan(struct x86_64_pci_state *state)
     state->usb_xhci_controllers = 0U;
     state->first_ahci_found = 0U;
     state->first_nvme_found = 0U;
+    state->first_network_found = 0U;
+    state->first_ethernet_found = 0U;
+    state->first_e1000_found = 0U;
     state->first_usb_found = 0U;
     state->first_xhci_found = 0U;
     state->usb_hid_foundation_ready = 0U;
@@ -273,6 +399,9 @@ void x86_64_pci_scan(struct x86_64_pci_state *state)
     state->usb_hid_boot_mouse_ready = 0U;
     clear_device_ref(&state->first_ahci);
     clear_device_ref(&state->first_nvme);
+    clear_device_ref(&state->first_network);
+    clear_device_ref(&state->first_ethernet);
+    clear_device_ref(&state->first_e1000);
     clear_device_ref(&state->first_usb);
     clear_device_ref(&state->first_xhci);
 
@@ -303,6 +432,22 @@ void x86_64_pci_scan(struct x86_64_pci_state *state)
     }
 
     state->initialized = 1U;
+    state->network_mmio_ready =
+        ((state->first_network_found != 0U) &&
+         (pci_bar_is_mmio(state->first_network.bar0) != 0U)) ? 1U : 0U;
+    state->network_io_ready =
+        ((state->first_network_found != 0U) &&
+         (pci_bar_is_io(state->first_network.bar0) != 0U)) ? 1U : 0U;
+    state->network_mac_ready = (state->first_e1000_found != 0U) ? 1U : 0U;
+    state->network_link_state_known = (state->first_ethernet_found != 0U) ? 1U : 0U;
+    state->network_driver_foundation_ready =
+        ((state->initialized != 0U) &&
+         (state->config_io_ready != 0U) &&
+         (state->first_ethernet_found != 0U) &&
+         (state->first_e1000_found != 0U) &&
+         ((state->network_mmio_ready != 0U) || (state->network_io_ready != 0U)) &&
+         (state->network_mac_ready != 0U) &&
+         (state->network_link_state_known != 0U)) ? 1U : 0U;
     state->usb_hid_boot_keyboard_ready = (state->usb_controllers != 0U) ? 1U : 0U;
     state->usb_hid_boot_mouse_ready = (state->usb_controllers != 0U) ? 1U : 0U;
     state->usb_hid_foundation_ready =
@@ -310,5 +455,6 @@ void x86_64_pci_scan(struct x86_64_pci_state *state)
          (state->config_io_ready != 0U) &&
          (state->usb_controllers != 0U)) ? 1U : 0U;
 
+    report_network_foundation(state);
     report_usb_hid_foundation(state);
 }
