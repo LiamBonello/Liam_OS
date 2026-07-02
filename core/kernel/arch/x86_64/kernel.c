@@ -9,6 +9,7 @@
 #include "heap.h"
 #include "higher_half_probe.h"
 #include "idt.h"
+#include "liamfs.h"
 #include "paging.h"
 #include "paging_builder.h"
 #include "paging_plan.h"
@@ -110,6 +111,27 @@ static void report_block_state(const struct x86_64_block_state *state)
     x86_64_serial_write_u32("Block cache write updates: ", state->cache_write_updates);
     x86_64_serial_write_u32("Block cache dirty tracking: ", state->cache_dirty_tracking);
     x86_64_serial_write_u32("Block driver ready: ", state->driver_ready);
+}
+
+static void report_liamfs_state(const struct x86_64_liamfs_state *state)
+{
+    x86_64_serial_write_line("x86_64 LiamFS foundation online");
+    x86_64_serial_write_u32("LiamFS initialized: ", state->initialized);
+    x86_64_serial_write_u32("LiamFS block ready: ", state->block_ready);
+    x86_64_serial_write_u32("LiamFS formatted: ", state->formatted);
+    x86_64_serial_write_u32("LiamFS mounted: ", state->mounted);
+    x86_64_serial_write_u32("LiamFS superblock valid: ", state->superblock_valid);
+    x86_64_serial_write_u32("LiamFS version: ", state->version);
+    x86_64_serial_write_u32("LiamFS block size: ", state->block_size);
+    x86_64_serial_write_u32("LiamFS inode count: ", state->inode_count);
+    x86_64_serial_write_u32("LiamFS root inode ready: ", state->root_inode_ready);
+    x86_64_serial_write_u32("LiamFS directory create ok: ", state->directory_create_ok);
+    x86_64_serial_write_u32("LiamFS directory list ok: ", state->directory_list_ok);
+    x86_64_serial_write_u32("LiamFS file create ok: ", state->file_create_ok);
+    x86_64_serial_write_u32("LiamFS file write ok: ", state->file_write_ok);
+    x86_64_serial_write_u32("LiamFS file read ok: ", state->file_read_ok);
+    x86_64_serial_write_u32("LiamFS file delete ok: ", state->file_delete_ok);
+    x86_64_serial_write_u32("LiamFS smoke ok: ", state->smoke_ok);
 }
 
 static void report_boot_summary(const struct x86_64_boot_summary *summary)
@@ -638,6 +660,7 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     struct x86_64_heap_state heap_state;
     struct x86_64_higher_half_probe_state higher_half_probe;
     struct x86_64_idt_state idt_state;
+    struct x86_64_liamfs_state liamfs_state;
     struct x86_64_paging_state paging_state;
     struct x86_64_paging_plan paging_plan;
     struct x86_64_paging_builder_state paging_builder;
@@ -678,6 +701,7 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     }
     block_state = *x86_64_block_get_state();
     storage_hw_state.block_driver_ready = block_state.driver_ready;
+    x86_64_liamfs_mount_and_smoke(&liamfs_state, 0U);
     x86_64_framebuffer_init(&framebuffer_state, &context.boot_info, &paging_builder);
     x86_64_framebuffer_run_smoke(&framebuffer_state);
     x86_64_heap_init(&heap_state, &paging_plan);
@@ -703,6 +727,7 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     report_storage_hw_state(&storage_hw_state);
     report_ahci_state(&ahci_state);
     report_block_state(&block_state);
+    report_liamfs_state(&liamfs_state);
     x86_64_user_mode_start_init(&user_mode_state, &paging_builder, 1U);
 
     x86_64_console_write_at("Liam_OS x86_64 kernel diagnostics", 0, 0);

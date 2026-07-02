@@ -1,0 +1,34 @@
+#ifndef LIAM_OS_X86_64_LIAMFS_H
+#define LIAM_OS_X86_64_LIAMFS_H
+
+#include "types.h"
+
+struct x86_64_liamfs_state {
+    u32 initialized;
+    u32 block_ready;
+    u32 formatted;
+    u32 mounted;
+    u32 superblock_valid;
+    u32 version;
+    u32 block_size;
+    u32 inode_count;
+    u32 root_inode_ready;
+    u32 directory_create_ok;
+    u32 directory_list_ok;
+    u32 file_create_ok;
+    u32 file_write_ok;
+    u32 file_read_ok;
+    u32 file_delete_ok;
+    u32 smoke_ok;
+};
+
+void x86_64_liamfs_mount_and_smoke(struct x86_64_liamfs_state *state, u32 block_device_id);
+u32 x86_64_liamfs_create_file(const char *name);
+u32 x86_64_liamfs_write_file(const char *name, const void *data, u32 size);
+u32 x86_64_liamfs_read_file(const char *name, void *buffer, u32 buffer_size, u32 *bytes_read);
+u32 x86_64_liamfs_delete(const char *name);
+u32 x86_64_liamfs_create_directory(const char *name);
+u32 x86_64_liamfs_directory_contains(const char *name);
+const struct x86_64_liamfs_state *x86_64_liamfs_get_state(void);
+
+#endif
