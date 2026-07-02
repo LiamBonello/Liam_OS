@@ -33,6 +33,10 @@
 #define LIAMFS_DIR_TYPE 8U
 #define LIAMFS_DIR_NAME 12U
 
+#define LIAMFS_PATH_SEGMENT_DONE 0U
+#define LIAMFS_PATH_SEGMENT_OK 1U
+#define LIAMFS_PATH_SEGMENT_INVALID 2U
+
 static struct x86_64_liamfs_state liamfs_state;
 static u32 liamfs_device_id;
 static u8 liamfs_sector[X86_64_BLOCK_SECTOR_SIZE];
@@ -170,13 +174,82 @@ static u32 valid_superblock(const u8 *sector)
             (read_u64(sector, LIAMFS_SUPER_DATA_START_LBA) == LIAMFS_DATA_START_LBA)) ? 1U : 0U;
 }
 
-static u32 find_root_entry(const char *name, u8 *root_dir, u32 *entry_index)
+static u32 next_path_segment(const char *path, u32 *offset, char *segment)
 {
+    u32 in = *offset;
+    u32 out = 0U;
+
+    while (path[in] == '/') {
+        in += 1U;
+    }
+    if (path[in] == 0) {
+        *offset = in;
+        return LIAMFS_PATH_SEGMENT_DONE;
+    }
+
+    while ((path[in] != 0) && (path[in] != '/')) {
+        if (out + 1U >= LIAMFS_NAME_BYTES) {
+            return LIAMFS_PATH_SEGMENT_INVALID;
+        }
+        segment[out++] = path[in++];
+    }
+    segment[out] = 0;
+    if (valid_name(segment) == 0U) {
+        return LIAMFS_PATH_SEGMENT_INVALID;
+    }
+
+    *offset = in;
+    return LIAMFS_PATH_SEGMENT_OK;
+}
+
+static u32 path_has_more_segments(const char *path, u32 offset)
+{
+    while (path[offset] == '/') {
+        offset += 1U;
+    }
+    return (path[offset] != 0) ? 1U : 0U;
+}
+
+static u32 read_directory_data(u32 inode, u8 *directory_sector, u64 *data_lba)
+{
+    if (read_inode(inode, liamfs_sector) == 0U) {
+        return 0U;
+    }
+    if ((read_u32(liamfs_sector, LIAMFS_INODE_USED) == 0U) ||
+        (read_u32(liamfs_sector, LIAMFS_INODE_TYPE) != LIAMFS_TYPE_DIRECTORY)) {
+        return 0U;
+    }
+
+    *data_lba = read_u64(liamfs_sector, LIAMFS_INODE_DATA_LBA);
+    return x86_64_block_read_sector(liamfs_device_id, *data_lba, directory_sector);
+}
+
+static u32 find_entry_in_directory(u32 directory_inode,
+                                   const char *name,
+                                   u32 *entry_inode,
+                                   u32 *entry_type,
+                                   u32 *entry_index)
+{
+    u64 directory_lba = 0ULL;
+    if ((valid_name(name) == 0U) ||
+        (read_directory_data(directory_inode, liamfs_scratch, &directory_lba) == 0U)) {
+        return 0U;
+    }
+
+    (void)directory_lba;
     for (u32 i = 0U; i < LIAMFS_DIR_ENTRIES; ++i) {
         u32 offset = i * LIAMFS_DIR_ENTRY_BYTES;
-        if ((read_u32(root_dir, offset + LIAMFS_DIR_USED) != 0U) &&
-            (names_equal(name, &root_dir[offset + LIAMFS_DIR_NAME]) != 0U)) {
-            *entry_index = i;
+        if ((read_u32(liamfs_scratch, offset + LIAMFS_DIR_USED) != 0U) &&
+            (names_equal(name, &liamfs_scratch[offset + LIAMFS_DIR_NAME]) != 0U)) {
+            if (entry_inode != (u32 *)0) {
+                *entry_inode = read_u32(liamfs_scratch, offset + LIAMFS_DIR_INODE);
+            }
+            if (entry_type != (u32 *)0) {
+                *entry_type = read_u32(liamfs_scratch, offset + LIAMFS_DIR_TYPE);
+            }
+            if (entry_index != (u32 *)0) {
+                *entry_index = i;
+            }
             return 1U;
         }
     }
@@ -184,11 +257,11 @@ static u32 find_root_entry(const char *name, u8 *root_dir, u32 *entry_index)
     return 0U;
 }
 
-static u32 find_free_root_entry(u8 *root_dir, u32 *entry_index)
+static u32 find_free_directory_entry(const u8 *directory_sector, u32 *entry_index)
 {
     for (u32 i = 0U; i < LIAMFS_DIR_ENTRIES; ++i) {
         u32 offset = i * LIAMFS_DIR_ENTRY_BYTES;
-        if (read_u32(root_dir, offset + LIAMFS_DIR_USED) == 0U) {
+        if (read_u32(directory_sector, offset + LIAMFS_DIR_USED) == 0U) {
             *entry_index = i;
             return 1U;
         }
@@ -212,45 +285,118 @@ static u32 find_free_inode(u32 *inode)
     return 0U;
 }
 
-static u32 write_root_entry(u8 *root_dir, u32 entry_index, u32 inode, u32 type, const char *name)
+static u32 add_directory_entry(u32 directory_inode, const char *name, u32 inode, u32 type)
 {
-    u32 offset = entry_index * LIAMFS_DIR_ENTRY_BYTES;
-    write_u32(root_dir, offset + LIAMFS_DIR_USED, 1U);
-    write_u32(root_dir, offset + LIAMFS_DIR_INODE, inode);
-    write_u32(root_dir, offset + LIAMFS_DIR_TYPE, type);
-    write_name(&root_dir[offset + LIAMFS_DIR_NAME], name);
-    return x86_64_block_write_sector(liamfs_device_id, LIAMFS_DATA_START_LBA, root_dir);
+    u64 directory_lba = 0ULL;
+    u32 entry_index = 0U;
+    u32 offset;
+
+    if ((read_directory_data(directory_inode, liamfs_scratch, &directory_lba) == 0U) ||
+        (find_entry_in_directory(directory_inode, name, (u32 *)0, (u32 *)0, (u32 *)0) != 0U) ||
+        (read_directory_data(directory_inode, liamfs_scratch, &directory_lba) == 0U) ||
+        (find_free_directory_entry(liamfs_scratch, &entry_index) == 0U)) {
+        return 0U;
+    }
+
+    offset = entry_index * LIAMFS_DIR_ENTRY_BYTES;
+    write_u32(liamfs_scratch, offset + LIAMFS_DIR_USED, 1U);
+    write_u32(liamfs_scratch, offset + LIAMFS_DIR_INODE, inode);
+    write_u32(liamfs_scratch, offset + LIAMFS_DIR_TYPE, type);
+    write_name(&liamfs_scratch[offset + LIAMFS_DIR_NAME], name);
+    return x86_64_block_write_sector(liamfs_device_id, directory_lba, liamfs_scratch);
 }
 
-static u32 add_root_entry(const char *name, u32 inode, u32 type)
+static u32 clear_directory_entry(u32 directory_inode, const char *name, u32 *inode, u32 *type)
 {
+    u64 directory_lba = 0ULL;
     u32 entry_index = 0U;
-    if (x86_64_block_read_sector(liamfs_device_id, LIAMFS_DATA_START_LBA, liamfs_sector) == 0U) {
+    u32 offset;
+
+    if ((read_directory_data(directory_inode, liamfs_scratch, &directory_lba) == 0U) ||
+        (find_entry_in_directory(directory_inode, name, inode, type, &entry_index) == 0U) ||
+        (read_directory_data(directory_inode, liamfs_scratch, &directory_lba) == 0U)) {
         return 0U;
     }
-    if (find_root_entry(name, liamfs_sector, &entry_index) != 0U) {
-        return 0U;
-    }
-    if (find_free_root_entry(liamfs_sector, &entry_index) == 0U) {
-        return 0U;
-    }
-    return write_root_entry(liamfs_sector, entry_index, inode, type, name);
+
+    offset = entry_index * LIAMFS_DIR_ENTRY_BYTES;
+    clear_bytes(&liamfs_scratch[offset], LIAMFS_DIR_ENTRY_BYTES);
+    return x86_64_block_write_sector(liamfs_device_id, directory_lba, liamfs_scratch);
 }
 
-static u32 clear_root_entry(const char *name, u32 *inode)
+static u32 resolve_path(const char *path, u32 *inode, u32 *type)
 {
-    u32 entry_index = 0U;
-    if (x86_64_block_read_sector(liamfs_device_id, LIAMFS_DATA_START_LBA, liamfs_sector) == 0U) {
-        return 0U;
-    }
-    if (find_root_entry(name, liamfs_sector, &entry_index) == 0U) {
+    char segment[LIAMFS_NAME_BYTES];
+    u32 offset = 0U;
+    u32 current_inode = LIAMFS_ROOT_INODE;
+    u32 current_type = LIAMFS_TYPE_DIRECTORY;
+
+    if ((path == (const char *)0) || (path[0] == 0)) {
         return 0U;
     }
 
-    u32 offset = entry_index * LIAMFS_DIR_ENTRY_BYTES;
-    *inode = read_u32(liamfs_sector, offset + LIAMFS_DIR_INODE);
-    clear_bytes(&liamfs_sector[offset], LIAMFS_DIR_ENTRY_BYTES);
-    return x86_64_block_write_sector(liamfs_device_id, LIAMFS_DATA_START_LBA, liamfs_sector);
+    for (;;) {
+        u32 segment_result = next_path_segment(path, &offset, segment);
+        if (segment_result == LIAMFS_PATH_SEGMENT_DONE) {
+            *inode = current_inode;
+            *type = current_type;
+            return 1U;
+        }
+        if ((segment_result == LIAMFS_PATH_SEGMENT_INVALID) ||
+            (current_type != LIAMFS_TYPE_DIRECTORY) ||
+            (find_entry_in_directory(current_inode, segment, &current_inode, &current_type, (u32 *)0) == 0U)) {
+            return 0U;
+        }
+    }
+}
+
+static u32 resolve_parent_path(const char *path, u32 *parent_inode, char *basename)
+{
+    char segment[LIAMFS_NAME_BYTES];
+    u32 offset = 0U;
+    u32 current_inode = LIAMFS_ROOT_INODE;
+    u32 current_type = LIAMFS_TYPE_DIRECTORY;
+
+    if ((path == (const char *)0) || (path[0] == 0)) {
+        return 0U;
+    }
+
+    for (;;) {
+        u32 segment_result = next_path_segment(path, &offset, segment);
+        if (segment_result != LIAMFS_PATH_SEGMENT_OK) {
+            return 0U;
+        }
+
+        if (path_has_more_segments(path, offset) == 0U) {
+            if (current_type != LIAMFS_TYPE_DIRECTORY) {
+                return 0U;
+            }
+            write_name((u8 *)basename, segment);
+            *parent_inode = current_inode;
+            return 1U;
+        }
+
+        if ((current_type != LIAMFS_TYPE_DIRECTORY) ||
+            (find_entry_in_directory(current_inode, segment, &current_inode, &current_type, (u32 *)0) == 0U) ||
+            (current_type != LIAMFS_TYPE_DIRECTORY)) {
+            return 0U;
+        }
+    }
+}
+
+static u32 directory_empty(u32 inode)
+{
+    u64 directory_lba = 0ULL;
+    if (read_directory_data(inode, liamfs_scratch, &directory_lba) == 0U) {
+        return 0U;
+    }
+
+    (void)directory_lba;
+    for (u32 i = 0U; i < LIAMFS_DIR_ENTRIES; ++i) {
+        if (read_u32(liamfs_scratch, i * LIAMFS_DIR_ENTRY_BYTES + LIAMFS_DIR_USED) != 0U) {
+            return 0U;
+        }
+    }
+    return 1U;
 }
 
 static u32 format_filesystem(void)
@@ -270,6 +416,9 @@ static u32 format_filesystem(void)
     clear_bytes(liamfs_sector, X86_64_BLOCK_SECTOR_SIZE);
     for (u32 i = 0U; i < LIAMFS_INODE_COUNT; ++i) {
         if (write_inode(i, liamfs_sector) == 0U) {
+            return 0U;
+        }
+        if (x86_64_block_write_sector(liamfs_device_id, inode_data_lba(i), liamfs_sector) == 0U) {
             return 0U;
         }
     }
@@ -326,13 +475,18 @@ static u32 mount_filesystem(u32 block_device_id)
 
 u32 x86_64_liamfs_create_file(const char *name)
 {
+    u32 parent_inode = 0U;
     u32 inode = 0U;
-    if ((liamfs_state.mounted == 0U) || (valid_name(name) == 0U) ||
+    char basename[LIAMFS_NAME_BYTES];
+
+    if ((liamfs_state.mounted == 0U) ||
+        (resolve_parent_path(name, &parent_inode, basename) == 0U) ||
+        (find_entry_in_directory(parent_inode, basename, (u32 *)0, (u32 *)0, (u32 *)0) != 0U) ||
         (find_free_inode(&inode) == 0U)) {
         return 0U;
     }
 
-    build_inode(liamfs_sector, LIAMFS_TYPE_FILE, 0U, inode_data_lba(inode), name);
+    build_inode(liamfs_sector, LIAMFS_TYPE_FILE, 0U, inode_data_lba(inode), basename);
     if (write_inode(inode, liamfs_sector) == 0U) {
         return 0U;
     }
@@ -342,22 +496,17 @@ u32 x86_64_liamfs_create_file(const char *name)
         return 0U;
     }
 
-    return add_root_entry(name, inode, LIAMFS_TYPE_FILE);
+    return add_directory_entry(parent_inode, basename, inode, LIAMFS_TYPE_FILE);
 }
 
 u32 x86_64_liamfs_write_file(const char *name, const void *data, u32 size)
 {
-    u32 entry_index = 0U;
+    u32 inode = 0U;
+    u32 type = 0U;
     if ((liamfs_state.mounted == 0U) || (data == (const void *)0) ||
         (size > X86_64_BLOCK_SECTOR_SIZE) ||
-        (x86_64_block_read_sector(liamfs_device_id, LIAMFS_DATA_START_LBA, liamfs_sector) == 0U) ||
-        (find_root_entry(name, liamfs_sector, &entry_index) == 0U)) {
-        return 0U;
-    }
-
-    u32 entry_offset = entry_index * LIAMFS_DIR_ENTRY_BYTES;
-    u32 inode = read_u32(liamfs_sector, entry_offset + LIAMFS_DIR_INODE);
-    if ((read_u32(liamfs_sector, entry_offset + LIAMFS_DIR_TYPE) != LIAMFS_TYPE_FILE) ||
+        (resolve_path(name, &inode, &type) == 0U) ||
+        (type != LIAMFS_TYPE_FILE) ||
         (read_inode(inode, liamfs_sector) == 0U)) {
         return 0U;
     }
@@ -374,17 +523,12 @@ u32 x86_64_liamfs_write_file(const char *name, const void *data, u32 size)
 
 u32 x86_64_liamfs_read_file(const char *name, void *buffer, u32 buffer_size, u32 *bytes_read)
 {
-    u32 entry_index = 0U;
+    u32 inode = 0U;
+    u32 type = 0U;
     if ((liamfs_state.mounted == 0U) || (buffer == (void *)0) ||
         (bytes_read == (u32 *)0) ||
-        (x86_64_block_read_sector(liamfs_device_id, LIAMFS_DATA_START_LBA, liamfs_sector) == 0U) ||
-        (find_root_entry(name, liamfs_sector, &entry_index) == 0U)) {
-        return 0U;
-    }
-
-    u32 entry_offset = entry_index * LIAMFS_DIR_ENTRY_BYTES;
-    u32 inode = read_u32(liamfs_sector, entry_offset + LIAMFS_DIR_INODE);
-    if ((read_u32(liamfs_sector, entry_offset + LIAMFS_DIR_TYPE) != LIAMFS_TYPE_FILE) ||
+        (resolve_path(name, &inode, &type) == 0U) ||
+        (type != LIAMFS_TYPE_FILE) ||
         (read_inode(inode, liamfs_sector) == 0U)) {
         return 0U;
     }
@@ -405,8 +549,19 @@ u32 x86_64_liamfs_read_file(const char *name, void *buffer, u32 buffer_size, u32
 
 u32 x86_64_liamfs_delete(const char *name)
 {
+    u32 parent_inode = 0U;
     u32 inode = 0U;
-    if ((liamfs_state.mounted == 0U) || (clear_root_entry(name, &inode) == 0U)) {
+    u32 type = 0U;
+    char basename[LIAMFS_NAME_BYTES];
+
+    if ((liamfs_state.mounted == 0U) ||
+        (resolve_parent_path(name, &parent_inode, basename) == 0U) ||
+        (clear_directory_entry(parent_inode, basename, &inode, &type) == 0U)) {
+        return 0U;
+    }
+
+    if ((type == LIAMFS_TYPE_DIRECTORY) && (directory_empty(inode) == 0U)) {
+        (void)add_directory_entry(parent_inode, basename, inode, type);
         return 0U;
     }
 
@@ -419,13 +574,18 @@ u32 x86_64_liamfs_delete(const char *name)
 
 u32 x86_64_liamfs_create_directory(const char *name)
 {
+    u32 parent_inode = 0U;
     u32 inode = 0U;
-    if ((liamfs_state.mounted == 0U) || (valid_name(name) == 0U) ||
+    char basename[LIAMFS_NAME_BYTES];
+
+    if ((liamfs_state.mounted == 0U) ||
+        (resolve_parent_path(name, &parent_inode, basename) == 0U) ||
+        (find_entry_in_directory(parent_inode, basename, (u32 *)0, (u32 *)0, (u32 *)0) != 0U) ||
         (find_free_inode(&inode) == 0U)) {
         return 0U;
     }
 
-    build_inode(liamfs_sector, LIAMFS_TYPE_DIRECTORY, 0U, inode_data_lba(inode), name);
+    build_inode(liamfs_sector, LIAMFS_TYPE_DIRECTORY, 0U, inode_data_lba(inode), basename);
     if (write_inode(inode, liamfs_sector) == 0U) {
         return 0U;
     }
@@ -435,13 +595,15 @@ u32 x86_64_liamfs_create_directory(const char *name)
         return 0U;
     }
 
-    return add_root_entry(name, inode, LIAMFS_TYPE_DIRECTORY);
+    return add_directory_entry(parent_inode, basename, inode, LIAMFS_TYPE_DIRECTORY);
 }
 
 u32 x86_64_liamfs_ensure_directory(const char *name)
 {
-    if (x86_64_liamfs_directory_contains(name) != 0U) {
-        return 1U;
+    u32 inode = 0U;
+    u32 type = 0U;
+    if (resolve_path(name, &inode, &type) != 0U) {
+        return (type == LIAMFS_TYPE_DIRECTORY) ? 1U : 0U;
     }
     return x86_64_liamfs_create_directory(name);
 }
@@ -459,27 +621,18 @@ u32 x86_64_liamfs_ensure_file(const char *name, const void *data, u32 size)
 
 u32 x86_64_liamfs_directory_contains(const char *name)
 {
-    u32 entry_index = 0U;
-    if ((liamfs_state.mounted == 0U) ||
-        (x86_64_block_read_sector(liamfs_device_id, LIAMFS_DATA_START_LBA, liamfs_sector) == 0U)) {
-        return 0U;
-    }
-
-    return find_root_entry(name, liamfs_sector, &entry_index);
+    u32 inode = 0U;
+    u32 type = 0U;
+    return (resolve_path(name, &inode, &type) != 0U) ? 1U : 0U;
 }
 
 u32 x86_64_liamfs_file_size(const char *name, u32 *size_out)
 {
-    u32 entry_index = 0U;
+    u32 inode = 0U;
+    u32 type = 0U;
     if ((liamfs_state.mounted == 0U) || (size_out == (u32 *)0) ||
-        (x86_64_block_read_sector(liamfs_device_id, LIAMFS_DATA_START_LBA, liamfs_sector) == 0U) ||
-        (find_root_entry(name, liamfs_sector, &entry_index) == 0U)) {
-        return 0U;
-    }
-
-    u32 entry_offset = entry_index * LIAMFS_DIR_ENTRY_BYTES;
-    u32 inode = read_u32(liamfs_sector, entry_offset + LIAMFS_DIR_INODE);
-    if ((read_u32(liamfs_sector, entry_offset + LIAMFS_DIR_TYPE) != LIAMFS_TYPE_FILE) ||
+        (resolve_path(name, &inode, &type) == 0U) ||
+        (type != LIAMFS_TYPE_FILE) ||
         (read_inode(inode, liamfs_sector) == 0U)) {
         return 0U;
     }
@@ -501,9 +654,11 @@ static u32 buffer_matches(const u8 *left, const u8 *right, u32 size)
 static void run_smoke(void)
 {
     static const u8 smoke_data[] = "liamfs smoke data";
+    static const u8 nested_data[] = "desktop.session=/bin/sessiond\n";
+    static const u8 home_data[] = "hello home\n";
     u32 bytes_read = 0U;
 
-    liamfs_state.directory_create_ok = x86_64_liamfs_create_directory("etc");
+    liamfs_state.directory_create_ok = x86_64_liamfs_ensure_directory("etc");
     liamfs_state.directory_list_ok = x86_64_liamfs_directory_contains("etc");
     liamfs_state.file_create_ok = x86_64_liamfs_create_file("smoke.txt");
     liamfs_state.file_write_ok =
@@ -517,6 +672,33 @@ static void run_smoke(void)
     liamfs_state.file_delete_ok =
         ((x86_64_liamfs_delete("smoke.txt") != 0U) &&
          (x86_64_liamfs_directory_contains("smoke.txt") == 0U)) ? 1U : 0U;
+
+    liamfs_state.nested_directory_ok = x86_64_liamfs_ensure_directory("etc/desktop");
+    liamfs_state.nested_file_ok =
+        x86_64_liamfs_ensure_file("etc/desktop/session.conf",
+                                  nested_data,
+                                  (u32)(sizeof(nested_data) - 1U));
+    clear_bytes(liamfs_scratch, X86_64_BLOCK_SECTOR_SIZE);
+    liamfs_state.nested_file_read_ok =
+        ((x86_64_liamfs_read_file("etc/desktop/session.conf", liamfs_scratch,
+                                  X86_64_BLOCK_SECTOR_SIZE, &bytes_read) != 0U) &&
+         (bytes_read == (u32)(sizeof(nested_data) - 1U)) &&
+         (buffer_matches(liamfs_scratch, nested_data, bytes_read) != 0U)) ? 1U : 0U;
+
+    liamfs_state.nonempty_directory_reject_ok =
+        ((x86_64_liamfs_ensure_directory("home") != 0U) &&
+         (x86_64_liamfs_ensure_file("home/readme.txt", home_data,
+                                    (u32)(sizeof(home_data) - 1U)) != 0U) &&
+         (x86_64_liamfs_delete("home") == 0U) &&
+         (x86_64_liamfs_delete("home/readme.txt") != 0U) &&
+         (x86_64_liamfs_delete("home") != 0U)) ? 1U : 0U;
+
+    liamfs_state.integrity_ok =
+        ((x86_64_liamfs_delete("etc/desktop/session.conf") != 0U) &&
+         (x86_64_liamfs_delete("etc/desktop") != 0U) &&
+         (x86_64_liamfs_directory_contains("etc") != 0U) &&
+         (x86_64_liamfs_directory_contains("etc/desktop") == 0U)) ? 1U : 0U;
+
     liamfs_state.smoke_ok =
         ((liamfs_state.mounted != 0U) &&
          (liamfs_state.superblock_valid != 0U) &&
@@ -526,7 +708,12 @@ static void run_smoke(void)
          (liamfs_state.file_create_ok != 0U) &&
          (liamfs_state.file_write_ok != 0U) &&
          (liamfs_state.file_read_ok != 0U) &&
-         (liamfs_state.file_delete_ok != 0U)) ? 1U : 0U;
+         (liamfs_state.file_delete_ok != 0U) &&
+         (liamfs_state.nested_directory_ok != 0U) &&
+         (liamfs_state.nested_file_ok != 0U) &&
+         (liamfs_state.nested_file_read_ok != 0U) &&
+         (liamfs_state.nonempty_directory_reject_ok != 0U) &&
+         (liamfs_state.integrity_ok != 0U)) ? 1U : 0U;
 }
 
 void x86_64_liamfs_mount_and_smoke(struct x86_64_liamfs_state *state, u32 block_device_id)
