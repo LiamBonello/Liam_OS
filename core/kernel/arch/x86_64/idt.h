@@ -21,6 +21,16 @@
 #define X86_64_INPUT_EVENT_FLAG_PRESSED 1U
 #define X86_64_INPUT_EVENT_FLAG_RELEASED 2U
 #define X86_64_INPUT_EVENT_FLAG_SHIFT 4U
+#define X86_64_INPUT_DEVICE_MAX 4U
+#define X86_64_INPUT_DEVICE_TYPE_KEYBOARD 1U
+#define X86_64_INPUT_DEVICE_TYPE_MOUSE 2U
+#define X86_64_INPUT_DEVICE_TYPE_USB_HID_KEYBOARD 3U
+#define X86_64_INPUT_DEVICE_TYPE_USB_HID_MOUSE 4U
+#define X86_64_INPUT_DEVICE_BACKEND_PS2 1U
+#define X86_64_INPUT_DEVICE_BACKEND_USB_HID 2U
+#define X86_64_INPUT_DEVICE_FLAG_PRESENT 1U
+#define X86_64_INPUT_DEVICE_FLAG_READY 2U
+#define X86_64_INPUT_DEVICE_FLAG_PLACEHOLDER 4U
 
 struct x86_64_input_event {
     u32 type;
@@ -124,6 +134,49 @@ struct x86_64_mouse_state {
     u32 mouse_ok;
 };
 
+struct x86_64_input_device {
+    u32 type;
+    u32 backend;
+    u32 present;
+    u32 ready;
+    u32 placeholder;
+    u32 instance_id;
+    u32 event_count;
+    u32 last_sequence;
+    u32 flags;
+};
+
+struct x86_64_input_cursor_state {
+    u32 initialized;
+    u32 bounds_set;
+    u32 x;
+    u32 y;
+    u32 width;
+    u32 height;
+    u32 buttons;
+    s32 last_delta_x;
+    s32 last_delta_y;
+    u32 packet_count;
+    u32 last_packet_count;
+    u32 packet_decoder_ready;
+    u32 desktop_input_stack_ready;
+};
+
+struct x86_64_input_registry_state {
+    u32 initialized;
+    u32 registry_ready;
+    u32 device_count;
+    u32 keyboard_registered;
+    u32 mouse_registered;
+    u32 usb_hid_registered;
+    u32 cursor_initialized;
+    u32 cursor_bounds_set;
+    u32 mouse_packet_decoder_ready;
+    u32 desktop_input_stack_ready;
+    struct x86_64_input_device devices[X86_64_INPUT_DEVICE_MAX];
+    struct x86_64_input_cursor_state cursor;
+};
+
 void x86_64_idt_init(void);
 void x86_64_idt_get_state(struct x86_64_idt_state *state);
 void x86_64_timer_initialize(u32 frequency_hz);
@@ -137,6 +190,15 @@ u64 x86_64_keyboard_read(char *buffer, u64 size);
 u64 x86_64_input_events_read(struct x86_64_input_event *events, u64 max_events);
 u64 x86_64_input_events_read_from(u32 *cursor, struct x86_64_input_event *events, u64 max_events);
 u32 x86_64_input_events_latest_sequence(void);
+void x86_64_input_registry_initialize(u32 usb_controller_count,
+                                      u32 xhci_controller_count,
+                                      u32 usb_hid_foundation_ready);
+void x86_64_input_registry_get_state(struct x86_64_input_registry_state *state);
+void x86_64_input_registry_update_cursor_bounds(u32 width, u32 height);
+void x86_64_input_registry_note_mouse_packet(s32 delta_x,
+                                              s32 delta_y,
+                                              u32 buttons,
+                                              u32 packet_count);
 void x86_64_exception_handler(u64 vector, u64 error_code);
 void x86_64_irq_handler(u64 vector);
 

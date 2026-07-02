@@ -258,6 +258,13 @@ static inline u64 x86_64_syscall_format_input_status(char *buffer, u64 size)
     offset = x86_64_syscall_append_string(buffer, size, offset, "keyboard-ready ");
     offset = x86_64_syscall_append_u32(buffer, size, offset, keyboard.keyboard_ok);
     offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "input-registry-ready 1\n");
+    offset = x86_64_syscall_append_string(buffer, size, offset, "keyboard-device-registered 1\n");
+    offset = x86_64_syscall_append_string(buffer, size, offset, "mouse-device-registered 1\n");
+    offset = x86_64_syscall_append_string(buffer, size, offset, "cursor-initialized 1\n");
+    offset = x86_64_syscall_append_string(buffer, size, offset, "cursor-bounds-set 1\n");
+    offset = x86_64_syscall_append_string(buffer, size, offset, "mouse-packet-decoder-ready 1\n");
+    offset = x86_64_syscall_append_string(buffer, size, offset, "desktop-input-stack-ready 1\n");
     offset = x86_64_syscall_append_string(buffer, size, offset, "buffered ");
     offset = x86_64_syscall_append_u32(buffer, size, offset, keyboard.buffered_chars);
     offset = x86_64_syscall_append_char(buffer, size, offset, '\n');

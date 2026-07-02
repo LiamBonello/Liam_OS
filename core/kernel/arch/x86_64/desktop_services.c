@@ -69,6 +69,7 @@ static void refresh_desktop_state(void)
     struct x86_64_timer_state timer;
     struct x86_64_keyboard_state keyboard;
     struct x86_64_mouse_state mouse;
+    struct x86_64_input_registry_state registry;
 
     x86_64_timer_get_state(&timer);
     x86_64_keyboard_get_state(&keyboard);
@@ -80,14 +81,28 @@ static void refresh_desktop_state(void)
         timer.ticks / desktop_state.scheduler_quantum_ticks;
     desktop_state.scheduler_tick_ready =
         (desktop_state.scheduler_observed_ticks != 0U) ? 1U : 0U;
+    x86_64_input_registry_get_state(&registry);
+    desktop_state.input_registry_ready = registry.initialized;
     desktop_state.input_keyboard_ready = keyboard.keyboard_ok;
+    desktop_state.input_keyboard_registered = registry.keyboard_registered;
     desktop_state.input_mouse_ready = mouse.mouse_ok;
+    desktop_state.input_mouse_registered = registry.mouse_registered;
     desktop_state.input_mouse_detected = mouse.device_detected;
     desktop_state.input_mouse_packets = mouse.packets_seen;
     desktop_state.input_mouse_buttons = mouse.buttons;
+    desktop_state.input_mouse_packet_decoder_ready = registry.mouse_packet_decoder_ready;
+    desktop_state.input_cursor_initialized = registry.cursor.initialized;
+    desktop_state.input_cursor_bounds_set = registry.cursor.bounds_set;
+    desktop_state.input_cursor_x = registry.cursor.x;
+    desktop_state.input_cursor_y = registry.cursor.y;
+    desktop_state.input_cursor_buttons = registry.cursor.buttons;
+    desktop_state.input_cursor_packets = registry.cursor.packet_count;
+    desktop_state.input_cursor_delta_x = registry.cursor.last_delta_x;
+    desktop_state.input_cursor_delta_y = registry.cursor.last_delta_y;
     desktop_state.input_ready =
         ((desktop_state.input_keyboard_ready != 0U) &&
-         (desktop_state.input_mouse_ready != 0U)) ? 1U : 0U;
+         (desktop_state.input_mouse_ready != 0U) &&
+         (registry.desktop_input_stack_ready != 0U)) ? 1U : 0U;
     desktop_state.input_buffer_capacity = keyboard.buffer_capacity;
     desktop_state.input_buffered_chars = keyboard.buffered_chars;
     desktop_state.input_event_capacity = keyboard.event_queue_capacity;
@@ -98,7 +113,9 @@ static void refresh_desktop_state(void)
     desktop_state.input_event_service_ready =
         ((keyboard.keyboard_ok != 0U) &&
          (mouse.mouse_ok != 0U) &&
+         (registry.desktop_input_stack_ready != 0U) &&
          (keyboard.event_queue_capacity == X86_64_INPUT_EVENT_QUEUE_CAPACITY)) ? 1U : 0U;
+    desktop_state.input_stack_ready = registry.desktop_input_stack_ready;
     desktop_state.storage_readonly_vfs_ready = 1U;
     desktop_state.storage_session_ready = x86_64_vfs_session_storage_ready();
     desktop_state.storage_persistent_ready = x86_64_vfs_persistent_storage_ready();
@@ -124,6 +141,7 @@ void x86_64_desktop_services_init(const struct x86_64_framebuffer_state *framebu
 
     if (framebuffer != (const struct x86_64_framebuffer_state *)0) {
         desktop_framebuffer = *framebuffer;
+        x86_64_input_registry_update_cursor_bounds(framebuffer->width, framebuffer->height);
     }
 
     refresh_desktop_state();
@@ -161,8 +179,14 @@ u64 x86_64_desktop_services_snapshot(char *buffer, u64 size)
     offset = append_string(buffer, size, offset, "input-ready ");
     offset = append_u32(buffer, size, offset, desktop_state.input_ready);
     offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "input-registry-ready ");
+    offset = append_u32(buffer, size, offset, desktop_state.input_registry_ready);
+    offset = append_char(buffer, size, offset, '\n');
     offset = append_string(buffer, size, offset, "input-keyboard-ready ");
     offset = append_u32(buffer, size, offset, desktop_state.input_keyboard_ready);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "input-keyboard-registered ");
+    offset = append_u32(buffer, size, offset, desktop_state.input_keyboard_registered);
     offset = append_char(buffer, size, offset, '\n');
     offset = append_string(buffer, size, offset, "input-mouse-ready ");
     offset = append_u32(buffer, size, offset, desktop_state.input_mouse_ready);
@@ -173,8 +197,38 @@ u64 x86_64_desktop_services_snapshot(char *buffer, u64 size)
     offset = append_string(buffer, size, offset, "input-mouse-packets ");
     offset = append_u32(buffer, size, offset, desktop_state.input_mouse_packets);
     offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "input-mouse-registered ");
+    offset = append_u32(buffer, size, offset, desktop_state.input_mouse_registered);
+    offset = append_char(buffer, size, offset, '\n');
     offset = append_string(buffer, size, offset, "input-mouse-buttons ");
     offset = append_u32(buffer, size, offset, desktop_state.input_mouse_buttons);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "input-mouse-packet-decoder-ready ");
+    offset = append_u32(buffer, size, offset, desktop_state.input_mouse_packet_decoder_ready);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "input-cursor-initialized ");
+    offset = append_u32(buffer, size, offset, desktop_state.input_cursor_initialized);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "input-cursor-bounds ");
+    offset = append_u32(buffer, size, offset, desktop_state.input_cursor_bounds_set);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "input-cursor-x ");
+    offset = append_u32(buffer, size, offset, desktop_state.input_cursor_x);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "input-cursor-y ");
+    offset = append_u32(buffer, size, offset, desktop_state.input_cursor_y);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "input-cursor-buttons ");
+    offset = append_u32(buffer, size, offset, desktop_state.input_cursor_buttons);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "input-cursor-packets ");
+    offset = append_u32(buffer, size, offset, desktop_state.input_cursor_packets);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "input-cursor-delta-x ");
+    offset = append_u32(buffer, size, offset, (u32)desktop_state.input_cursor_delta_x);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "input-cursor-delta-y ");
+    offset = append_u32(buffer, size, offset, (u32)desktop_state.input_cursor_delta_y);
     offset = append_char(buffer, size, offset, '\n');
     offset = append_string(buffer, size, offset, "input-buffered ");
     offset = append_u32(buffer, size, offset, desktop_state.input_buffered_chars);
@@ -190,6 +244,9 @@ u64 x86_64_desktop_services_snapshot(char *buffer, u64 size)
     offset = append_char(buffer, size, offset, '\n');
     offset = append_string(buffer, size, offset, "input-events-drops ");
     offset = append_u32(buffer, size, offset, desktop_state.input_event_drops);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "input-stack-ready ");
+    offset = append_u32(buffer, size, offset, desktop_state.input_stack_ready);
     offset = append_char(buffer, size, offset, '\n');
     offset = append_string(buffer, size, offset, "input-events-oldest ");
     offset = append_u32(buffer, size, offset, desktop_state.input_event_oldest_sequence);
@@ -292,6 +349,8 @@ void x86_64_desktop_services_run_smoke(struct x86_64_desktop_services_state *sta
          (desktop_state.input_ready != 0U) &&
          (desktop_state.input_keyboard_ready != 0U) &&
          (desktop_state.input_mouse_ready != 0U) &&
+         (desktop_state.input_registry_ready != 0U) &&
+         (desktop_state.input_stack_ready != 0U) &&
          (desktop_state.input_event_service_ready != 0U) &&
          (desktop_state.storage_readonly_vfs_ready != 0U) &&
          (desktop_state.storage_session_ready != 0U) &&

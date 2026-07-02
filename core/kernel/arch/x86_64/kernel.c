@@ -267,6 +267,13 @@ static void report_desktop_services(const struct x86_64_desktop_services_state *
     x86_64_serial_write_u32("Desktop input ready: ", state->input_ready);
     x86_64_serial_write_u32("Desktop input buffer capacity: ", state->input_buffer_capacity);
     x86_64_serial_write_u32("Desktop input events ready: ", state->input_event_service_ready);
+    x86_64_serial_write_u32("Input registry initialized: ", state->input_registry_ready);
+    x86_64_serial_write_u32("Keyboard device registered: ", state->input_keyboard_registered);
+    x86_64_serial_write_u32("Mouse device registered: ", state->input_mouse_registered);
+    x86_64_serial_write_u32("Cursor initialized: ", state->input_cursor_initialized);
+    x86_64_serial_write_u32("Cursor bounds set: ", state->input_cursor_bounds_set);
+    x86_64_serial_write_u32("Mouse packet decoder ready: ", state->input_mouse_packet_decoder_ready);
+    x86_64_serial_write_u32("Desktop input stack ready: ", state->input_stack_ready);
     x86_64_serial_write_u32("Desktop input event capacity: ", state->input_event_capacity);
     x86_64_serial_write_u32("Desktop input event queued: ", state->input_event_queued);
     x86_64_serial_write_u32("Desktop storage readonly VFS ready: ", state->storage_readonly_vfs_ready);
@@ -739,6 +746,10 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     tss_state.loaded = gdt_state.tss_loaded;
     x86_64_idt_init();
     x86_64_idt_get_state(&idt_state);
+    x86_64_input_registry_initialize(pci_state.usb_controllers,
+                                      pci_state.usb_xhci_controllers,
+                                      pci_state.usb_hid_foundation_ready);
+    x86_64_input_registry_update_cursor_bounds(framebuffer_state.width, framebuffer_state.height);
     x86_64_desktop_services_init(&framebuffer_state);
     x86_64_desktop_services_run_smoke(&desktop_services_state);
     x86_64_paging_probe_active_mappings(&paging_probe, &paging_activation,

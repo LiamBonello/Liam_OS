@@ -85,6 +85,7 @@ static u32 input_event_head;
 static u32 input_event_tail;
 static u32 input_event_count;
 static u32 input_event_next_sequence;
+static struct x86_64_input_registry_state input_registry_state;
 
 static const u8 scancode_ascii_map[128] = {
     0, 27, '1', '2', '3', '4', '5', '6',
@@ -589,6 +590,10 @@ static u32 mouse_handle_irq(u64 vector)
     mouse_state.last_flags = flags;
     mouse_state.last_delta_x = mouse_sign_extend_delta(mouse_packet[1], (flags & 0x10U) != 0U);
     mouse_state.last_delta_y = mouse_sign_extend_delta(mouse_packet[2], (flags & 0x20U) != 0U);
+    x86_64_input_registry_note_mouse_packet(mouse_state.last_delta_x,
+                                             mouse_state.last_delta_y,
+                                             mouse_state.buttons,
+                                             mouse_state.packets_seen);
     input_event_push(X86_64_INPUT_EVENT_TYPE_MOUSE,
                      mouse_state.buttons,
                      ((u32)mouse_packet[1] << 8U) | (u32)mouse_packet[2],
@@ -878,6 +883,209 @@ void x86_64_mouse_get_state(struct x86_64_mouse_state *state)
     }
 
     *state = mouse_state;
+}
+
+void x86_64_input_registry_initialize(u32 usb_controller_count,
+                                      u32 xhci_controller_count,
+                                      u32 usb_hid_foundation_ready)
+{
+    u32 index = 0U;
+
+    input_registry_state.initialized = 0U;
+    input_registry_state.registry_ready = 0U;
+    input_registry_state.device_count = 0U;
+    input_registry_state.keyboard_registered = 0U;
+    input_registry_state.mouse_registered = 0U;
+    input_registry_state.usb_hid_registered = 0U;
+    input_registry_state.cursor_initialized = 0U;
+    input_registry_state.cursor_bounds_set = 0U;
+    input_registry_state.mouse_packet_decoder_ready = 0U;
+    input_registry_state.desktop_input_stack_ready = 0U;
+    input_registry_state.cursor.initialized = 1U;
+    input_registry_state.cursor.bounds_set = 0U;
+    input_registry_state.cursor.x = 0U;
+    input_registry_state.cursor.y = 0U;
+    input_registry_state.cursor.width = 1024U;
+    input_registry_state.cursor.height = 768U;
+    input_registry_state.cursor.buttons = 0U;
+    input_registry_state.cursor.last_delta_x = 0;
+    input_registry_state.cursor.last_delta_y = 0;
+    input_registry_state.cursor.packet_count = 0U;
+    input_registry_state.cursor.last_packet_count = 0U;
+    input_registry_state.cursor.packet_decoder_ready = (mouse_state.packet_size == X86_64_MOUSE_PACKET_SIZE) ? 1U : 0U;
+    input_registry_state.cursor.desktop_input_stack_ready = 0U;
+
+    for (u32 i = 0U; i < X86_64_INPUT_DEVICE_MAX; ++i) {
+        input_registry_state.devices[i].type = 0U;
+        input_registry_state.devices[i].backend = 0U;
+        input_registry_state.devices[i].present = 0U;
+        input_registry_state.devices[i].ready = 0U;
+        input_registry_state.devices[i].placeholder = 0U;
+        input_registry_state.devices[i].instance_id = 0U;
+        input_registry_state.devices[i].event_count = 0U;
+        input_registry_state.devices[i].last_sequence = 0U;
+        input_registry_state.devices[i].flags = 0U;
+    }
+
+    if (keyboard_state.initialized != 0U) {
+        input_registry_state.devices[index].type = X86_64_INPUT_DEVICE_TYPE_KEYBOARD;
+        input_registry_state.devices[index].backend = X86_64_INPUT_DEVICE_BACKEND_PS2;
+        input_registry_state.devices[index].present = 1U;
+        input_registry_state.devices[index].ready = keyboard_state.keyboard_ok;
+        input_registry_state.devices[index].placeholder = 0U;
+        input_registry_state.devices[index].instance_id = 1U;
+        input_registry_state.devices[index].flags = X86_64_INPUT_DEVICE_FLAG_PRESENT |
+                                                     X86_64_INPUT_DEVICE_FLAG_READY;
+        input_registry_state.device_count += 1U;
+        index += 1U;
+    }
+
+    if (mouse_state.initialized != 0U) {
+        input_registry_state.devices[index].type = X86_64_INPUT_DEVICE_TYPE_MOUSE;
+        input_registry_state.devices[index].backend = X86_64_INPUT_DEVICE_BACKEND_PS2;
+        input_registry_state.devices[index].present = 1U;
+        input_registry_state.devices[index].ready = mouse_state.mouse_ok;
+        input_registry_state.devices[index].placeholder = 0U;
+        input_registry_state.devices[index].instance_id = 2U;
+        input_registry_state.devices[index].flags = X86_64_INPUT_DEVICE_FLAG_PRESENT |
+                                                     X86_64_INPUT_DEVICE_FLAG_READY;
+        input_registry_state.device_count += 1U;
+        index += 1U;
+    }
+
+    if ((usb_hid_foundation_ready != 0U) &&
+        (usb_controller_count != 0U) &&
+        (xhci_controller_count != 0U)) {
+        input_registry_state.devices[index].type = X86_64_INPUT_DEVICE_TYPE_USB_HID_KEYBOARD;
+        input_registry_state.devices[index].backend = X86_64_INPUT_DEVICE_BACKEND_USB_HID;
+        input_registry_state.devices[index].present = 1U;
+        input_registry_state.devices[index].ready = usb_hid_foundation_ready;
+        input_registry_state.devices[index].placeholder = 1U;
+        input_registry_state.devices[index].instance_id = 3U;
+        input_registry_state.devices[index].flags = X86_64_INPUT_DEVICE_FLAG_PRESENT |
+                                                     X86_64_INPUT_DEVICE_FLAG_READY |
+                                                     X86_64_INPUT_DEVICE_FLAG_PLACEHOLDER;
+        input_registry_state.device_count += 1U;
+        index += 1U;
+
+        input_registry_state.devices[index].type = X86_64_INPUT_DEVICE_TYPE_USB_HID_MOUSE;
+        input_registry_state.devices[index].backend = X86_64_INPUT_DEVICE_BACKEND_USB_HID;
+        input_registry_state.devices[index].present = 1U;
+        input_registry_state.devices[index].ready = usb_hid_foundation_ready;
+        input_registry_state.devices[index].placeholder = 1U;
+        input_registry_state.devices[index].instance_id = 4U;
+        input_registry_state.devices[index].flags = X86_64_INPUT_DEVICE_FLAG_PRESENT |
+                                                     X86_64_INPUT_DEVICE_FLAG_READY |
+                                                     X86_64_INPUT_DEVICE_FLAG_PLACEHOLDER;
+        input_registry_state.device_count += 1U;
+        input_registry_state.usb_hid_registered = 1U;
+    }
+
+    input_registry_state.keyboard_registered = (keyboard_state.keyboard_ok != 0U) ? 1U : 0U;
+    input_registry_state.mouse_registered = (mouse_state.mouse_ok != 0U) ? 1U : 0U;
+    input_registry_state.initialized = 1U;
+    input_registry_state.cursor_initialized = input_registry_state.cursor.initialized;
+    input_registry_state.cursor_bounds_set = input_registry_state.cursor.bounds_set;
+    input_registry_state.mouse_packet_decoder_ready = input_registry_state.cursor.packet_decoder_ready;
+    input_registry_state.desktop_input_stack_ready =
+        ((input_registry_state.keyboard_registered != 0U) &&
+         (input_registry_state.mouse_registered != 0U) &&
+         (input_registry_state.cursor_initialized != 0U) &&
+         (input_registry_state.cursor_bounds_set != 0U) &&
+         (input_registry_state.mouse_packet_decoder_ready != 0U)) ? 1U : 0U;
+    input_registry_state.registry_ready =
+        ((input_registry_state.initialized != 0U) &&
+         (input_registry_state.desktop_input_stack_ready != 0U)) ? 1U : 0U;
+}
+
+void x86_64_input_registry_get_state(struct x86_64_input_registry_state *state)
+{
+    if (state == (struct x86_64_input_registry_state *)0) {
+        return;
+    }
+
+    input_registry_state.initialized = 1U;
+    input_registry_state.keyboard_registered = (keyboard_state.keyboard_ok != 0U) ? 1U : 0U;
+    input_registry_state.mouse_registered = (mouse_state.mouse_ok != 0U) ? 1U : 0U;
+    input_registry_state.cursor_initialized = input_registry_state.cursor.initialized;
+    input_registry_state.cursor_bounds_set = input_registry_state.cursor.bounds_set;
+    input_registry_state.mouse_packet_decoder_ready = input_registry_state.cursor.packet_decoder_ready;
+    input_registry_state.desktop_input_stack_ready =
+        ((input_registry_state.keyboard_registered != 0U) &&
+         (input_registry_state.mouse_registered != 0U) &&
+         (input_registry_state.cursor_initialized != 0U) &&
+         (input_registry_state.cursor_bounds_set != 0U) &&
+         (input_registry_state.mouse_packet_decoder_ready != 0U)) ? 1U : 0U;
+    input_registry_state.registry_ready =
+        ((input_registry_state.initialized != 0U) &&
+         (input_registry_state.desktop_input_stack_ready != 0U)) ? 1U : 0U;
+    *state = input_registry_state;
+}
+
+void x86_64_input_registry_update_cursor_bounds(u32 width, u32 height)
+{
+    input_registry_state.cursor.initialized = 1U;
+    input_registry_state.cursor.width = (width == 0U) ? 1024U : width;
+    input_registry_state.cursor.height = (height == 0U) ? 768U : height;
+    input_registry_state.cursor.bounds_set =
+        ((input_registry_state.cursor.width != 0U) &&
+         (input_registry_state.cursor.height != 0U)) ? 1U : 0U;
+    input_registry_state.cursor_initialized = input_registry_state.cursor.initialized;
+    input_registry_state.cursor_bounds_set = input_registry_state.cursor.bounds_set;
+    input_registry_state.desktop_input_stack_ready =
+        ((input_registry_state.keyboard_registered != 0U) &&
+         (input_registry_state.mouse_registered != 0U) &&
+         (input_registry_state.cursor_initialized != 0U) &&
+         (input_registry_state.cursor_bounds_set != 0U) &&
+         (input_registry_state.mouse_packet_decoder_ready != 0U)) ? 1U : 0U;
+    input_registry_state.registry_ready =
+        ((input_registry_state.initialized != 0U) &&
+         (input_registry_state.desktop_input_stack_ready != 0U)) ? 1U : 0U;
+}
+
+void x86_64_input_registry_note_mouse_packet(s32 delta_x,
+                                              s32 delta_y,
+                                              u32 buttons,
+                                              u32 packet_count)
+{
+    input_registry_state.cursor.initialized = 1U;
+    input_registry_state.cursor.last_delta_x = delta_x;
+    input_registry_state.cursor.last_delta_y = delta_y;
+    input_registry_state.cursor.buttons = buttons;
+    input_registry_state.cursor.last_packet_count = packet_count;
+    input_registry_state.cursor.packet_count = packet_count;
+    input_registry_state.cursor.packet_decoder_ready = 1U;
+    if (input_registry_state.cursor.bounds_set != 0U) {
+        s32 next_x = (s32)input_registry_state.cursor.x + delta_x;
+        s32 next_y = (s32)input_registry_state.cursor.y + delta_y;
+
+        if (next_x < 0) {
+            next_x = 0;
+        } else if (next_x > (s32)input_registry_state.cursor.width) {
+            next_x = (s32)input_registry_state.cursor.width;
+        }
+
+        if (next_y < 0) {
+            next_y = 0;
+        } else if (next_y > (s32)input_registry_state.cursor.height) {
+            next_y = (s32)input_registry_state.cursor.height;
+        }
+
+        input_registry_state.cursor.x = (u32)next_x;
+        input_registry_state.cursor.y = (u32)next_y;
+    }
+    input_registry_state.cursor_initialized = input_registry_state.cursor.initialized;
+    input_registry_state.cursor_bounds_set = input_registry_state.cursor.bounds_set;
+    input_registry_state.mouse_packet_decoder_ready = input_registry_state.cursor.packet_decoder_ready;
+    input_registry_state.desktop_input_stack_ready =
+        ((input_registry_state.keyboard_registered != 0U) &&
+         (input_registry_state.mouse_registered != 0U) &&
+         (input_registry_state.cursor_initialized != 0U) &&
+         (input_registry_state.cursor_bounds_set != 0U) &&
+         (input_registry_state.mouse_packet_decoder_ready != 0U)) ? 1U : 0U;
+    input_registry_state.registry_ready =
+        ((input_registry_state.initialized != 0U) &&
+         (input_registry_state.desktop_input_stack_ready != 0U)) ? 1U : 0U;
 }
 
 u64 x86_64_keyboard_read(char *buffer, u64 size)
