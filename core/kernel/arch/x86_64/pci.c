@@ -40,7 +40,6 @@
 #define X86_64_E1000_REG_RAL0 0x5400U
 #define X86_64_E1000_REG_RAH0 0x5404U
 #define X86_64_E1000_STATUS_LINK_UP 0x00000002U
-#define X86_64_E1000_RAH_ADDRESS_VALID 0x80000000U
 #define X86_64_E1000_RAH_ADDRESS_MASK 0x0000FFFFU
 
 static inline void outl(u16 port, u32 value)
@@ -456,8 +455,7 @@ static void inspect_function(struct x86_64_pci_state *state,
 static u32 e1000_mac_registers_valid(u32 ral0, u32 rah0)
 {
     u32 mac_high = rah0 & X86_64_E1000_RAH_ADDRESS_MASK;
-    return (((rah0 & X86_64_E1000_RAH_ADDRESS_VALID) != 0U) &&
-            ((ral0 != 0U) || (mac_high != 0U))) ? 1U : 0U;
+    return ((ral0 != 0U) || (mac_high != 0U)) ? 1U : 0U;
 }
 
 static void probe_e1000_io_registers(struct x86_64_pci_state *state)
