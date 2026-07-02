@@ -34,6 +34,14 @@
 #define X86_64_PCI_COMMAND_BUS_MASTER 0x0004U
 #define X86_64_PCI_COMMAND_E1000_REQUIRED \
     (X86_64_PCI_COMMAND_IO_SPACE | X86_64_PCI_COMMAND_MEMORY_SPACE | X86_64_PCI_COMMAND_BUS_MASTER)
+#define X86_64_E1000_IO_DATA_OFFSET 4U
+#define X86_64_E1000_REG_CTRL 0x0000U
+#define X86_64_E1000_REG_STATUS 0x0008U
+#define X86_64_E1000_REG_RAL0 0x5400U
+#define X86_64_E1000_REG_RAH0 0x5404U
+#define X86_64_E1000_STATUS_LINK_UP 0x00000002U
+#define X86_64_E1000_RAH_ADDRESS_VALID 0x80000000U
+#define X86_64_E1000_RAH_ADDRESS_MASK 0x0000FFFFU
 
 static inline void outl(u16 port, u32 value)
 {
@@ -68,6 +76,12 @@ static void pci_write32(u32 bus, u32 device, u32 function, u32 offset, u32 value
     outl((u16)X86_64_PCI_CONFIG_ADDRESS,
          pci_config_address(bus, device, function, offset));
     outl((u16)X86_64_PCI_CONFIG_DATA, value);
+}
+
+static u32 e1000_io_read32(u32 io_base, u32 register_offset)
+{
+    outl((u16)io_base, register_offset);
+    return inl((u16)(io_base + X86_64_E1000_IO_DATA_OFFSET));
 }
 
 static u32 enable_e1000_command(u32 bus, u32 device, u32 function, u32 command_status)
@@ -439,6 +453,33 @@ static void inspect_function(struct x86_64_pci_state *state,
     }
 }
 
+static u32 e1000_mac_registers_valid(u32 ral0, u32 rah0)
+{
+    u32 mac_high = rah0 & X86_64_E1000_RAH_ADDRESS_MASK;
+    return (((rah0 & X86_64_E1000_RAH_ADDRESS_VALID) != 0U) &&
+            ((ral0 != 0U) || (mac_high != 0U))) ? 1U : 0U;
+}
+
+static void probe_e1000_io_registers(struct x86_64_pci_state *state)
+{
+    if ((state->network_io_base == 0U) ||
+        (state->network_command_io_enabled == 0U)) {
+        return;
+    }
+
+    state->network_register_io_ready = 1U;
+    state->network_ctrl_register = e1000_io_read32(state->network_io_base, X86_64_E1000_REG_CTRL);
+    state->network_status_register = e1000_io_read32(state->network_io_base, X86_64_E1000_REG_STATUS);
+    state->network_mac_low = e1000_io_read32(state->network_io_base, X86_64_E1000_REG_RAL0);
+    state->network_mac_high = e1000_io_read32(state->network_io_base, X86_64_E1000_REG_RAH0);
+    state->network_registers_read = 1U;
+    state->network_mac_ready = e1000_mac_registers_valid(state->network_mac_low,
+                                                         state->network_mac_high);
+    state->network_link_state_known = 1U;
+    state->network_link_up =
+        ((state->network_status_register & X86_64_E1000_STATUS_LINK_UP) != 0U) ? 1U : 0U;
+}
+
 static void finalize_network_state(struct x86_64_pci_state *state)
 {
     const struct x86_64_pci_device_ref *device = &state->first_e1000;
@@ -473,9 +514,15 @@ static void finalize_network_state(struct x86_64_pci_state *state)
         ((state->network_mmio_ready != 0U) &&
          (state->network_command_mem_enabled != 0U) &&
          (state->network_command_bus_master_enabled != 0U)) ? 1U : 0U;
-    state->network_mac_ready = 0U;
-    state->network_link_state_known = 0U;
-    state->network_driver_foundation_ready = state->network_pci_transport_ready;
+
+    probe_e1000_io_registers(state);
+
+    state->network_driver_foundation_ready =
+        ((state->network_pci_transport_ready != 0U) &&
+         (state->network_register_io_ready != 0U) &&
+         (state->network_registers_read != 0U) &&
+         (state->network_mac_ready != 0U) &&
+         (state->network_link_state_known != 0U)) ? 1U : 0U;
 }
 
 static void report_network_foundation(const struct x86_64_pci_state *state)
@@ -506,8 +553,15 @@ static void report_network_foundation(const struct x86_64_pci_state *state)
     x86_64_serial_write_u32("Network e1000 interrupt line: ", state->network_interrupt_line);
     x86_64_serial_write_u32("Network e1000 interrupt pin: ", state->network_interrupt_pin);
     x86_64_serial_write_u32("Network e1000 PCI transport ready: ", state->network_pci_transport_ready);
+    x86_64_serial_write_u32("Network e1000 register IO ready: ", state->network_register_io_ready);
+    x86_64_serial_write_u32("Network e1000 registers read: ", state->network_registers_read);
+    x86_64_serial_write_hex32("Network e1000 CTRL: 0x", state->network_ctrl_register);
+    x86_64_serial_write_hex32("Network e1000 STATUS: 0x", state->network_status_register);
+    x86_64_serial_write_hex32("Network e1000 MAC low: 0x", state->network_mac_low);
+    x86_64_serial_write_hex32("Network e1000 MAC high: 0x", state->network_mac_high);
     x86_64_serial_write_u32("Network MAC register read ready: ", state->network_mac_ready);
     x86_64_serial_write_u32("Network link register read ready: ", state->network_link_state_known);
+    x86_64_serial_write_u32("Network link up: ", state->network_link_up);
     x86_64_serial_write_u32("Network driver foundation ready: ", state->network_driver_foundation_ready);
 }
 
@@ -558,8 +612,15 @@ void x86_64_pci_scan(struct x86_64_pci_state *state)
     state->network_interrupt_line = 0U;
     state->network_interrupt_pin = 0U;
     state->network_pci_transport_ready = 0U;
+    state->network_register_io_ready = 0U;
+    state->network_registers_read = 0U;
+    state->network_ctrl_register = 0U;
+    state->network_status_register = 0U;
+    state->network_mac_low = 0U;
+    state->network_mac_high = 0U;
     state->network_mac_ready = 0U;
     state->network_link_state_known = 0U;
+    state->network_link_up = 0U;
     state->network_driver_foundation_ready = 0U;
     state->serial_bus_controllers = 0U;
     state->usb_controllers = 0U;
