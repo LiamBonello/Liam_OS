@@ -37,6 +37,10 @@ timeout 220s sh -c '
     sleep 2
     printf "deskcheck\n"
     sleep 10
+    printf "exec /bin/inputd\n"
+    sleep 4
+    printf "wait\n"
+    sleep 2
     printf "exec /bin/storaged\n"
     sleep 6
     printf "wait\n"
@@ -244,6 +248,7 @@ require_marker "keyboard-ready 1"
 require_marker "event-capacity 64"
 require_marker "event-oldest 0"
 require_marker "event-latest 0"
+require_marker "exec /bin/inputd"
 require_marker "ps2-keyboard-driver-ready ok"
 require_marker "ps2-keyboard-buffer-capacity ok"
 require_marker "ps2-keyboard-event-queue ok"
