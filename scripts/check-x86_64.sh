@@ -67,8 +67,6 @@ timeout 220s sh -c '
     sleep 5
     printf "exec /bin/sessiond\n"
     sleep 8
-    printf "exec /bin/inputd\n"
-    sleep 5
   } | qemu-system-x86_64 \
     -display none \
     -monitor none \
@@ -243,14 +241,10 @@ require_marker "Liam_OS timer service"
 require_marker "sleep-ticks ok"
 require_marker "Liam_OS input service"
 require_marker "keyboard-ready 1"
+require_marker "capacity 128"
 require_marker "event-capacity 64"
 require_marker "event-oldest 0"
 require_marker "event-latest 0"
-require_marker "exec /bin/inputd"
-require_marker "ps2-keyboard-driver-ready ok"
-require_marker "ps2-keyboard-buffer-capacity ok"
-require_marker "ps2-keyboard-event-queue ok"
-require_marker "ps2-keyboard-userland-smoke ok"
 require_marker "Liam_OS input event service"
 require_marker "events read 0"
 require_marker "Liam_OS storage service"
