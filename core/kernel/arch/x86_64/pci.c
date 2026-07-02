@@ -2,6 +2,7 @@
 
 #include "console.h"
 #include "paging_builder.h"
+#include "pmm.h"
 
 #define X86_64_PCI_CONFIG_ADDRESS 0x0CF8U
 #define X86_64_PCI_CONFIG_DATA 0x0CFCU
@@ -36,11 +37,58 @@
 #define X86_64_PCI_COMMAND_E1000_REQUIRED \
     (X86_64_PCI_COMMAND_IO_SPACE | X86_64_PCI_COMMAND_MEMORY_SPACE | X86_64_PCI_COMMAND_BUS_MASTER)
 #define X86_64_E1000_REG_CTRL 0x0000U
+#define X86_64_E1000_REG_RCTL 0x0100U
+#define X86_64_E1000_REG_TCTL 0x0400U
+#define X86_64_E1000_REG_TIPG 0x0410U
 #define X86_64_E1000_REG_STATUS 0x0008U
+#define X86_64_E1000_REG_RDBAL 0x2800U
+#define X86_64_E1000_REG_RDBAH 0x2804U
+#define X86_64_E1000_REG_RDLEN 0x2808U
+#define X86_64_E1000_REG_RDH 0x2810U
+#define X86_64_E1000_REG_RDT 0x2818U
+#define X86_64_E1000_REG_TDBAL 0x3800U
+#define X86_64_E1000_REG_TDBAH 0x3804U
+#define X86_64_E1000_REG_TDLEN 0x3808U
+#define X86_64_E1000_REG_TDH 0x3810U
+#define X86_64_E1000_REG_TDT 0x3818U
 #define X86_64_E1000_REG_RAL0 0x5400U
 #define X86_64_E1000_REG_RAH0 0x5404U
 #define X86_64_E1000_STATUS_LINK_UP 0x00000002U
 #define X86_64_E1000_RAH_ADDRESS_MASK 0x0000FFFFU
+#define X86_64_E1000_RCTL_EN (1U << 1U)
+#define X86_64_E1000_RCTL_BAM (1U << 15U)
+#define X86_64_E1000_RCTL_SECRC (1U << 26U)
+#define X86_64_E1000_TCTL_EN (1U << 1U)
+#define X86_64_E1000_TCTL_PSP (1U << 3U)
+#define X86_64_E1000_TCTL_CT_SHIFT 4U
+#define X86_64_E1000_TCTL_COLD_SHIFT 12U
+#define X86_64_E1000_TX_CMD_EOP (1U << 0U)
+#define X86_64_E1000_TX_CMD_IFCS (1U << 1U)
+#define X86_64_E1000_TX_CMD_RS (1U << 3U)
+#define X86_64_E1000_TX_STATUS_DD (1U << 0U)
+#define X86_64_E1000_RX_STATUS_DD (1U << 0U)
+#define X86_64_E1000_PACKET_BUFFER_BYTES X86_64_PAGE_SIZE
+#define X86_64_E1000_DIAGNOSTIC_FRAME_BYTES 60U
+#define X86_64_E1000_TX_COMPLETION_SPINS 100000U
+
+struct x86_64_e1000_rx_descriptor {
+    volatile u64 address;
+    volatile u16 length;
+    volatile u16 checksum;
+    volatile u8 status;
+    volatile u8 errors;
+    volatile u16 special;
+};
+
+struct x86_64_e1000_tx_descriptor {
+    volatile u64 address;
+    volatile u16 length;
+    volatile u8 checksum_offset;
+    volatile u8 command;
+    volatile u8 status;
+    volatile u8 checksum_start;
+    volatile u16 special;
+};
 
 static struct x86_64_pci_state *last_pci_scan_state;
 
@@ -83,6 +131,49 @@ static u32 e1000_mmio_read32(u64 mmio_base, u32 register_offset)
 {
     volatile const u32 *register32 = (volatile const u32 *)(mmio_base + (u64)register_offset);
     return *register32;
+}
+
+static void e1000_mmio_write32(u64 mmio_base, u32 register_offset, u32 value)
+{
+    volatile u32 *register32 = (volatile u32 *)(mmio_base + (u64)register_offset);
+    *register32 = value;
+    __asm__ volatile ("" ::: "memory");
+}
+
+static u32 lower32(u64 value)
+{
+    return (u32)(value & 0xFFFFFFFFULL);
+}
+
+static u32 upper32(u64 value)
+{
+    return (u32)((value >> 32U) & 0xFFFFFFFFULL);
+}
+
+static void clear_bytes(void *ptr, usize size)
+{
+    u8 *bytes = (u8 *)ptr;
+    for (usize i = 0U; i < size; ++i) {
+        bytes[i] = 0U;
+    }
+}
+
+static void clear_page(u64 page)
+{
+    clear_bytes((void *)page, X86_64_PAGE_SIZE);
+}
+
+static u32 allocate_dma_page(u64 *page)
+{
+    u64 allocated = x86_64_pmm_alloc_page();
+    if (allocated == X86_64_PMM_INVALID_PAGE) {
+        *page = 0ULL;
+        return 0U;
+    }
+
+    clear_page(allocated);
+    *page = allocated;
+    return 1U;
 }
 
 static u64 align_down_huge(u64 value)
@@ -467,13 +558,361 @@ static u32 e1000_mac_registers_valid(u32 ral0, u32 rah0)
 
 static void refresh_network_driver_ready(struct x86_64_pci_state *state)
 {
+    state->network_ring_foundation_ready =
+        ((state->network_rx_ring_allocated != 0U) &&
+         (state->network_tx_ring_allocated != 0U) &&
+         (state->network_rx_ring_programmed != 0U) &&
+         (state->network_tx_ring_programmed != 0U) &&
+         (state->network_rx_enabled != 0U) &&
+         (state->network_tx_enabled != 0U) &&
+         (state->network_tx_packet_queued != 0U) &&
+         (state->network_tx_descriptor_command_set != 0U) &&
+         (state->network_tx_tail_advanced != 0U) &&
+         (state->network_rx_poll_ready != 0U)) ? 1U : 0U;
+
     state->network_driver_foundation_ready =
         ((state->network_pci_transport_ready != 0U) &&
          (state->network_mmio_mapped != 0U) &&
          (state->network_register_mmio_ready != 0U) &&
          (state->network_registers_read != 0U) &&
          (state->network_mac_ready != 0U) &&
-         (state->network_link_state_known != 0U)) ? 1U : 0U;
+         (state->network_link_state_known != 0U) &&
+         (state->network_ring_foundation_ready != 0U)) ? 1U : 0U;
+}
+
+static u32 e1000_descriptor_layout_ready(void)
+{
+    return ((sizeof(struct x86_64_e1000_rx_descriptor) == 16ULL) &&
+            (sizeof(struct x86_64_e1000_tx_descriptor) == 16ULL)) ? 1U : 0U;
+}
+
+static u32 e1000_ring_bytes(u32 descriptor_count)
+{
+    return descriptor_count * 16U;
+}
+
+static u32 e1000_tipg_default(void)
+{
+    return 10U | (8U << 10U) | (6U << 20U);
+}
+
+static u32 e1000_tctl_default(void)
+{
+    return X86_64_E1000_TCTL_EN |
+           X86_64_E1000_TCTL_PSP |
+           (15U << X86_64_E1000_TCTL_CT_SHIFT) |
+           (64U << X86_64_E1000_TCTL_COLD_SHIFT);
+}
+
+static u32 e1000_rctl_default(void)
+{
+    return X86_64_E1000_RCTL_EN |
+           X86_64_E1000_RCTL_BAM |
+           X86_64_E1000_RCTL_SECRC;
+}
+
+static void allocate_e1000_rings(struct x86_64_pci_state *state)
+{
+    if ((state->network_rx_ring_allocated != 0U) &&
+        (state->network_tx_ring_allocated != 0U)) {
+        return;
+    }
+
+    if (e1000_descriptor_layout_ready() == 0U) {
+        return;
+    }
+
+    state->network_rx_descriptor_count = X86_64_E1000_RX_DESCRIPTOR_COUNT;
+    state->network_tx_descriptor_count = X86_64_E1000_TX_DESCRIPTOR_COUNT;
+
+    if (state->network_rx_ring_physical_address == 0ULL) {
+        if (allocate_dma_page(&state->network_rx_ring_physical_address) == 0U) {
+            return;
+        }
+        state->network_rx_ring_virtual_address = state->network_rx_ring_physical_address;
+    }
+
+    if (state->network_tx_ring_physical_address == 0ULL) {
+        if (allocate_dma_page(&state->network_tx_ring_physical_address) == 0U) {
+            return;
+        }
+        state->network_tx_ring_virtual_address = state->network_tx_ring_physical_address;
+    }
+
+    for (u32 i = 0U; i < X86_64_E1000_RX_DESCRIPTOR_COUNT; ++i) {
+        if (state->network_rx_packet_buffer_pages[i] == 0ULL) {
+            if (allocate_dma_page(&state->network_rx_packet_buffer_pages[i]) == 0U) {
+                return;
+            }
+        }
+    }
+
+    for (u32 i = 0U; i < X86_64_E1000_TX_DESCRIPTOR_COUNT; ++i) {
+        if (state->network_tx_packet_buffer_pages[i] == 0ULL) {
+            if (allocate_dma_page(&state->network_tx_packet_buffer_pages[i]) == 0U) {
+                return;
+            }
+        }
+    }
+
+    state->network_rx_packet_buffers_allocated = X86_64_E1000_RX_DESCRIPTOR_COUNT;
+    state->network_tx_packet_buffers_allocated = X86_64_E1000_TX_DESCRIPTOR_COUNT;
+    state->network_rx_ring_allocated =
+        ((state->network_rx_ring_physical_address != 0ULL) &&
+         (state->network_rx_ring_virtual_address != 0ULL) &&
+         (state->network_rx_packet_buffers_allocated == X86_64_E1000_RX_DESCRIPTOR_COUNT)) ? 1U : 0U;
+    state->network_tx_ring_allocated =
+        ((state->network_tx_ring_physical_address != 0ULL) &&
+         (state->network_tx_ring_virtual_address != 0ULL) &&
+         (state->network_tx_packet_buffers_allocated == X86_64_E1000_TX_DESCRIPTOR_COUNT)) ? 1U : 0U;
+}
+
+static void initialize_e1000_descriptors(struct x86_64_pci_state *state)
+{
+    struct x86_64_e1000_rx_descriptor *rx_ring =
+        (struct x86_64_e1000_rx_descriptor *)state->network_rx_ring_virtual_address;
+    struct x86_64_e1000_tx_descriptor *tx_ring =
+        (struct x86_64_e1000_tx_descriptor *)state->network_tx_ring_virtual_address;
+
+    if ((state->network_rx_ring_allocated == 0U) ||
+        (state->network_tx_ring_allocated == 0U)) {
+        return;
+    }
+
+    clear_page(state->network_rx_ring_virtual_address);
+    clear_page(state->network_tx_ring_virtual_address);
+
+    for (u32 i = 0U; i < X86_64_E1000_RX_DESCRIPTOR_COUNT; ++i) {
+        rx_ring[i].address = state->network_rx_packet_buffer_pages[i];
+        rx_ring[i].length = 0U;
+        rx_ring[i].checksum = 0U;
+        rx_ring[i].status = 0U;
+        rx_ring[i].errors = 0U;
+        rx_ring[i].special = 0U;
+    }
+
+    for (u32 i = 0U; i < X86_64_E1000_TX_DESCRIPTOR_COUNT; ++i) {
+        tx_ring[i].address = state->network_tx_packet_buffer_pages[i];
+        tx_ring[i].length = 0U;
+        tx_ring[i].checksum_offset = 0U;
+        tx_ring[i].command = 0U;
+        tx_ring[i].status = X86_64_E1000_TX_STATUS_DD;
+        tx_ring[i].checksum_start = 0U;
+        tx_ring[i].special = 0U;
+    }
+}
+
+static void program_e1000_rx_ring(struct x86_64_pci_state *state)
+{
+    u64 mmio = state->network_mmio_virtual_address;
+    u32 ring_bytes = e1000_ring_bytes(X86_64_E1000_RX_DESCRIPTOR_COUNT);
+    u32 rctl = e1000_mmio_read32(mmio, X86_64_E1000_REG_RCTL);
+
+    if (state->network_rx_ring_allocated == 0U) {
+        return;
+    }
+
+    e1000_mmio_write32(mmio, X86_64_E1000_REG_RCTL, rctl & ~X86_64_E1000_RCTL_EN);
+    (void)e1000_mmio_read32(mmio, X86_64_E1000_REG_STATUS);
+    e1000_mmio_write32(mmio, X86_64_E1000_REG_RDBAL, lower32(state->network_rx_ring_physical_address));
+    e1000_mmio_write32(mmio, X86_64_E1000_REG_RDBAH, upper32(state->network_rx_ring_physical_address));
+    e1000_mmio_write32(mmio, X86_64_E1000_REG_RDLEN, ring_bytes);
+    e1000_mmio_write32(mmio, X86_64_E1000_REG_RDH, 0U);
+    e1000_mmio_write32(mmio, X86_64_E1000_REG_RDT, X86_64_E1000_RX_DESCRIPTOR_COUNT - 1U);
+
+    state->network_rx_head_initialized =
+        (e1000_mmio_read32(mmio, X86_64_E1000_REG_RDH) == 0U) ? 1U : 0U;
+    state->network_rx_tail_initialized =
+        (e1000_mmio_read32(mmio, X86_64_E1000_REG_RDT) ==
+         (X86_64_E1000_RX_DESCRIPTOR_COUNT - 1U)) ? 1U : 0U;
+    state->network_rx_ring_programmed =
+        ((e1000_mmio_read32(mmio, X86_64_E1000_REG_RDBAL) ==
+          lower32(state->network_rx_ring_physical_address)) &&
+         (e1000_mmio_read32(mmio, X86_64_E1000_REG_RDBAH) ==
+          upper32(state->network_rx_ring_physical_address)) &&
+         (e1000_mmio_read32(mmio, X86_64_E1000_REG_RDLEN) == ring_bytes) &&
+         (state->network_rx_head_initialized != 0U) &&
+         (state->network_rx_tail_initialized != 0U)) ? 1U : 0U;
+
+    if (state->network_rx_ring_programmed != 0U) {
+        e1000_mmio_write32(mmio, X86_64_E1000_REG_RCTL, e1000_rctl_default());
+        state->network_rx_enabled =
+            ((e1000_mmio_read32(mmio, X86_64_E1000_REG_RCTL) &
+              X86_64_E1000_RCTL_EN) != 0U) ? 1U : 0U;
+    }
+}
+
+static void program_e1000_tx_ring(struct x86_64_pci_state *state)
+{
+    u64 mmio = state->network_mmio_virtual_address;
+    u32 ring_bytes = e1000_ring_bytes(X86_64_E1000_TX_DESCRIPTOR_COUNT);
+    u32 tctl = e1000_mmio_read32(mmio, X86_64_E1000_REG_TCTL);
+
+    if (state->network_tx_ring_allocated == 0U) {
+        return;
+    }
+
+    e1000_mmio_write32(mmio, X86_64_E1000_REG_TCTL, tctl & ~X86_64_E1000_TCTL_EN);
+    (void)e1000_mmio_read32(mmio, X86_64_E1000_REG_STATUS);
+    e1000_mmio_write32(mmio, X86_64_E1000_REG_TDBAL, lower32(state->network_tx_ring_physical_address));
+    e1000_mmio_write32(mmio, X86_64_E1000_REG_TDBAH, upper32(state->network_tx_ring_physical_address));
+    e1000_mmio_write32(mmio, X86_64_E1000_REG_TDLEN, ring_bytes);
+    e1000_mmio_write32(mmio, X86_64_E1000_REG_TDH, 0U);
+    e1000_mmio_write32(mmio, X86_64_E1000_REG_TDT, 0U);
+
+    state->network_tx_head_initialized =
+        (e1000_mmio_read32(mmio, X86_64_E1000_REG_TDH) == 0U) ? 1U : 0U;
+    state->network_tx_tail_initialized =
+        (e1000_mmio_read32(mmio, X86_64_E1000_REG_TDT) == 0U) ? 1U : 0U;
+    state->network_tx_ring_programmed =
+        ((e1000_mmio_read32(mmio, X86_64_E1000_REG_TDBAL) ==
+          lower32(state->network_tx_ring_physical_address)) &&
+         (e1000_mmio_read32(mmio, X86_64_E1000_REG_TDBAH) ==
+          upper32(state->network_tx_ring_physical_address)) &&
+         (e1000_mmio_read32(mmio, X86_64_E1000_REG_TDLEN) == ring_bytes) &&
+         (state->network_tx_head_initialized != 0U) &&
+         (state->network_tx_tail_initialized != 0U)) ? 1U : 0U;
+
+    if (state->network_tx_ring_programmed != 0U) {
+        e1000_mmio_write32(mmio, X86_64_E1000_REG_TIPG, e1000_tipg_default());
+        e1000_mmio_write32(mmio, X86_64_E1000_REG_TCTL, e1000_tctl_default());
+        state->network_tx_enabled =
+            ((e1000_mmio_read32(mmio, X86_64_E1000_REG_TCTL) &
+              X86_64_E1000_TCTL_EN) != 0U) ? 1U : 0U;
+    }
+}
+
+static void e1000_mac_to_bytes(const struct x86_64_pci_state *state, u8 *mac)
+{
+    mac[0] = (u8)(state->network_mac_low & 0xFFU);
+    mac[1] = (u8)((state->network_mac_low >> 8U) & 0xFFU);
+    mac[2] = (u8)((state->network_mac_low >> 16U) & 0xFFU);
+    mac[3] = (u8)((state->network_mac_low >> 24U) & 0xFFU);
+    mac[4] = (u8)(state->network_mac_high & 0xFFU);
+    mac[5] = (u8)((state->network_mac_high >> 8U) & 0xFFU);
+}
+
+static void prepare_e1000_diagnostic_frame(struct x86_64_pci_state *state, u32 tx_index)
+{
+    u8 *frame = (u8 *)state->network_tx_packet_buffer_pages[tx_index];
+    u8 mac[6];
+    static const u8 payload[] = {
+        'L', 'i', 'a', 'm', '_', 'O', 'S', ' ',
+        'e', '1', '0', '0', '0', ' ', 'd', 'i',
+        'a', 'g', 'n', 'o', 's', 't', 'i', 'c'
+    };
+
+    e1000_mac_to_bytes(state, mac);
+    clear_bytes(frame, X86_64_E1000_PACKET_BUFFER_BYTES);
+
+    for (u32 i = 0U; i < 6U; ++i) {
+        frame[i] = 0xFFU;
+        frame[6U + i] = mac[i];
+    }
+    frame[12] = 0x88U;
+    frame[13] = 0xB5U;
+
+    for (u32 i = 0U; i < sizeof(payload); ++i) {
+        frame[14U + i] = payload[i];
+    }
+}
+
+static void queue_e1000_diagnostic_tx(struct x86_64_pci_state *state)
+{
+    struct x86_64_e1000_tx_descriptor *tx_ring =
+        (struct x86_64_e1000_tx_descriptor *)state->network_tx_ring_virtual_address;
+    u64 mmio = state->network_mmio_virtual_address;
+    u32 tail;
+    u32 next_tail;
+
+    if ((state->network_tx_enabled == 0U) ||
+        (state->network_mac_ready == 0U) ||
+        (state->network_tx_ring_allocated == 0U)) {
+        return;
+    }
+
+    tail = e1000_mmio_read32(mmio, X86_64_E1000_REG_TDT) %
+           X86_64_E1000_TX_DESCRIPTOR_COUNT;
+    next_tail = (tail + 1U) % X86_64_E1000_TX_DESCRIPTOR_COUNT;
+    prepare_e1000_diagnostic_frame(state, tail);
+
+    tx_ring[tail].address = state->network_tx_packet_buffer_pages[tail];
+    tx_ring[tail].length = X86_64_E1000_DIAGNOSTIC_FRAME_BYTES;
+    tx_ring[tail].checksum_offset = 0U;
+    tx_ring[tail].command = X86_64_E1000_TX_CMD_EOP |
+                            X86_64_E1000_TX_CMD_IFCS |
+                            X86_64_E1000_TX_CMD_RS;
+    tx_ring[tail].status = 0U;
+    tx_ring[tail].checksum_start = 0U;
+    tx_ring[tail].special = 0U;
+    __asm__ volatile ("" ::: "memory");
+
+    state->network_tx_descriptor_command_set =
+        ((tx_ring[tail].command & (X86_64_E1000_TX_CMD_EOP |
+                                   X86_64_E1000_TX_CMD_IFCS |
+                                   X86_64_E1000_TX_CMD_RS)) ==
+         (X86_64_E1000_TX_CMD_EOP |
+          X86_64_E1000_TX_CMD_IFCS |
+          X86_64_E1000_TX_CMD_RS)) ? 1U : 0U;
+    state->network_tx_packet_queued =
+        ((tx_ring[tail].address == state->network_tx_packet_buffer_pages[tail]) &&
+         (tx_ring[tail].length == X86_64_E1000_DIAGNOSTIC_FRAME_BYTES) &&
+         (state->network_tx_descriptor_command_set != 0U)) ? 1U : 0U;
+
+    if (state->network_tx_packet_queued == 0U) {
+        return;
+    }
+
+    e1000_mmio_write32(mmio, X86_64_E1000_REG_TDT, next_tail);
+    state->network_tx_tail_advanced =
+        (e1000_mmio_read32(mmio, X86_64_E1000_REG_TDT) == next_tail) ? 1U : 0U;
+
+    for (u32 i = 0U; i < X86_64_E1000_TX_COMPLETION_SPINS; ++i) {
+        if ((tx_ring[tail].status & X86_64_E1000_TX_STATUS_DD) != 0U) {
+            state->network_tx_completion_observed = 1U;
+            break;
+        }
+    }
+}
+
+static void poll_e1000_rx_descriptors(struct x86_64_pci_state *state)
+{
+    struct x86_64_e1000_rx_descriptor *rx_ring =
+        (struct x86_64_e1000_rx_descriptor *)state->network_rx_ring_virtual_address;
+
+    if ((state->network_rx_enabled == 0U) ||
+        (state->network_rx_ring_allocated == 0U)) {
+        return;
+    }
+
+    state->network_rx_poll_ready = 1U;
+    state->network_rx_descriptors_inspected = 0U;
+    state->network_rx_packets_observed = 0U;
+
+    for (u32 i = 0U; i < X86_64_E1000_RX_DESCRIPTOR_COUNT; ++i) {
+        state->network_rx_descriptors_inspected++;
+        if ((rx_ring[i].status & X86_64_E1000_RX_STATUS_DD) != 0U) {
+            state->network_rx_packets_observed++;
+        }
+    }
+}
+
+static void initialize_e1000_ring_foundation(struct x86_64_pci_state *state)
+{
+    if ((state->network_registers_read == 0U) ||
+        (state->network_mmio_virtual_address == 0ULL) ||
+        (state->network_command_bus_master_enabled == 0U)) {
+        refresh_network_driver_ready(state);
+        return;
+    }
+
+    allocate_e1000_rings(state);
+    initialize_e1000_descriptors(state);
+    program_e1000_rx_ring(state);
+    program_e1000_tx_ring(state);
+    queue_e1000_diagnostic_tx(state);
+    poll_e1000_rx_descriptors(state);
+    refresh_network_driver_ready(state);
 }
 
 static void probe_e1000_mmio_registers(struct x86_64_pci_state *state)
@@ -496,7 +935,7 @@ static void probe_e1000_mmio_registers(struct x86_64_pci_state *state)
     state->network_link_state_known = 1U;
     state->network_link_up =
         ((state->network_status_register & X86_64_E1000_STATUS_LINK_UP) != 0U) ? 1U : 0U;
-    refresh_network_driver_ready(state);
+    initialize_e1000_ring_foundation(state);
 }
 
 static void finalize_network_state(struct x86_64_pci_state *state)
@@ -566,7 +1005,6 @@ static void report_network_foundation(const struct x86_64_pci_state *state)
     x86_64_serial_write_u32("Network e1000 PCI transport ready: ", state->network_pci_transport_ready);
     x86_64_serial_write_hex64("Network e1000 MMIO virtual: 0x", state->network_mmio_virtual_address);
     x86_64_serial_write_u32("Network e1000 MMIO mapped: ", state->network_mmio_mapped);
-    x86_64_serial_write_u32("Network e1000 register IO ready: ", state->network_register_io_ready);
     x86_64_serial_write_u32("Network e1000 register MMIO ready: ", state->network_register_mmio_ready);
     x86_64_serial_write_u32("Network e1000 registers read: ", state->network_registers_read);
     x86_64_serial_write_hex32("Network e1000 CTRL: 0x", state->network_ctrl_register);
@@ -576,6 +1014,32 @@ static void report_network_foundation(const struct x86_64_pci_state *state)
     x86_64_serial_write_u32("Network MAC register read ready: ", state->network_mac_ready);
     x86_64_serial_write_u32("Network link register read ready: ", state->network_link_state_known);
     x86_64_serial_write_u32("Network link up: ", state->network_link_up);
+    x86_64_serial_write_u32("Network e1000 RX descriptors: ", state->network_rx_descriptor_count);
+    x86_64_serial_write_u32("Network e1000 TX descriptors: ", state->network_tx_descriptor_count);
+    x86_64_serial_write_hex64("Network e1000 RX ring physical: 0x", state->network_rx_ring_physical_address);
+    x86_64_serial_write_hex64("Network e1000 RX ring virtual: 0x", state->network_rx_ring_virtual_address);
+    x86_64_serial_write_hex64("Network e1000 TX ring physical: 0x", state->network_tx_ring_physical_address);
+    x86_64_serial_write_hex64("Network e1000 TX ring virtual: 0x", state->network_tx_ring_virtual_address);
+    x86_64_serial_write_u32("Network e1000 RX packet buffers: ", state->network_rx_packet_buffers_allocated);
+    x86_64_serial_write_u32("Network e1000 TX packet buffers: ", state->network_tx_packet_buffers_allocated);
+    x86_64_serial_write_u32("Network e1000 RX ring allocated: ", state->network_rx_ring_allocated);
+    x86_64_serial_write_u32("Network e1000 TX ring allocated: ", state->network_tx_ring_allocated);
+    x86_64_serial_write_u32("Network e1000 RX head initialized: ", state->network_rx_head_initialized);
+    x86_64_serial_write_u32("Network e1000 RX tail initialized: ", state->network_rx_tail_initialized);
+    x86_64_serial_write_u32("Network e1000 TX head initialized: ", state->network_tx_head_initialized);
+    x86_64_serial_write_u32("Network e1000 TX tail initialized: ", state->network_tx_tail_initialized);
+    x86_64_serial_write_u32("Network e1000 RX ring programmed: ", state->network_rx_ring_programmed);
+    x86_64_serial_write_u32("Network e1000 TX ring programmed: ", state->network_tx_ring_programmed);
+    x86_64_serial_write_u32("Network e1000 RX enabled: ", state->network_rx_enabled);
+    x86_64_serial_write_u32("Network e1000 TX enabled: ", state->network_tx_enabled);
+    x86_64_serial_write_u32("Network e1000 TX packet queued: ", state->network_tx_packet_queued);
+    x86_64_serial_write_u32("Network e1000 TX descriptor command set: ", state->network_tx_descriptor_command_set);
+    x86_64_serial_write_u32("Network e1000 TX tail advanced: ", state->network_tx_tail_advanced);
+    x86_64_serial_write_u32("Network e1000 TX completion observed: ", state->network_tx_completion_observed);
+    x86_64_serial_write_u32("Network e1000 RX poll ready: ", state->network_rx_poll_ready);
+    x86_64_serial_write_u32("Network e1000 RX descriptors inspected: ", state->network_rx_descriptors_inspected);
+    x86_64_serial_write_u32("Network e1000 RX packets observed: ", state->network_rx_packets_observed);
+    x86_64_serial_write_u32("Network e1000 ring foundation ready: ", state->network_ring_foundation_ready);
     x86_64_serial_write_u32("Network driver foundation ready: ", state->network_driver_foundation_ready);
 }
 
@@ -629,7 +1093,6 @@ void x86_64_pci_scan(struct x86_64_pci_state *state)
     state->network_pci_transport_ready = 0U;
     state->network_mmio_virtual_address = 0ULL;
     state->network_mmio_mapped = 0U;
-    state->network_register_io_ready = 0U;
     state->network_register_mmio_ready = 0U;
     state->network_registers_read = 0U;
     state->network_ctrl_register = 0U;
@@ -639,6 +1102,38 @@ void x86_64_pci_scan(struct x86_64_pci_state *state)
     state->network_mac_ready = 0U;
     state->network_link_state_known = 0U;
     state->network_link_up = 0U;
+    state->network_rx_descriptor_count = 0U;
+    state->network_tx_descriptor_count = 0U;
+    state->network_rx_ring_physical_address = 0ULL;
+    state->network_rx_ring_virtual_address = 0ULL;
+    state->network_tx_ring_physical_address = 0ULL;
+    state->network_tx_ring_virtual_address = 0ULL;
+    state->network_rx_packet_buffers_allocated = 0U;
+    state->network_tx_packet_buffers_allocated = 0U;
+    for (u32 i = 0U; i < X86_64_E1000_RX_DESCRIPTOR_COUNT; ++i) {
+        state->network_rx_packet_buffer_pages[i] = 0ULL;
+    }
+    for (u32 i = 0U; i < X86_64_E1000_TX_DESCRIPTOR_COUNT; ++i) {
+        state->network_tx_packet_buffer_pages[i] = 0ULL;
+    }
+    state->network_rx_ring_allocated = 0U;
+    state->network_tx_ring_allocated = 0U;
+    state->network_rx_head_initialized = 0U;
+    state->network_rx_tail_initialized = 0U;
+    state->network_tx_head_initialized = 0U;
+    state->network_tx_tail_initialized = 0U;
+    state->network_rx_ring_programmed = 0U;
+    state->network_tx_ring_programmed = 0U;
+    state->network_rx_enabled = 0U;
+    state->network_tx_enabled = 0U;
+    state->network_tx_packet_queued = 0U;
+    state->network_tx_descriptor_command_set = 0U;
+    state->network_tx_tail_advanced = 0U;
+    state->network_tx_completion_observed = 0U;
+    state->network_rx_poll_ready = 0U;
+    state->network_rx_descriptors_inspected = 0U;
+    state->network_rx_packets_observed = 0U;
+    state->network_ring_foundation_ready = 0U;
     state->network_driver_foundation_ready = 0U;
     state->serial_bus_controllers = 0U;
     state->usb_controllers = 0U;

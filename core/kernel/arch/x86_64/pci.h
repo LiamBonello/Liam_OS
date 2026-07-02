@@ -4,6 +4,8 @@
 #include "types.h"
 
 #define X86_64_PCI_VENDOR_NONE 0xFFFFU
+#define X86_64_E1000_RX_DESCRIPTOR_COUNT 16U
+#define X86_64_E1000_TX_DESCRIPTOR_COUNT 16U
 
 struct x86_64_paging_builder_state;
 
@@ -54,7 +56,6 @@ struct x86_64_pci_state {
     u32 network_pci_transport_ready;
     u64 network_mmio_virtual_address;
     u32 network_mmio_mapped;
-    u32 network_register_io_ready;
     u32 network_register_mmio_ready;
     u32 network_registers_read;
     u32 network_ctrl_register;
@@ -64,6 +65,34 @@ struct x86_64_pci_state {
     u32 network_mac_ready;
     u32 network_link_state_known;
     u32 network_link_up;
+    u32 network_rx_descriptor_count;
+    u32 network_tx_descriptor_count;
+    u64 network_rx_ring_physical_address;
+    u64 network_rx_ring_virtual_address;
+    u64 network_tx_ring_physical_address;
+    u64 network_tx_ring_virtual_address;
+    u32 network_rx_packet_buffers_allocated;
+    u32 network_tx_packet_buffers_allocated;
+    u64 network_rx_packet_buffer_pages[X86_64_E1000_RX_DESCRIPTOR_COUNT];
+    u64 network_tx_packet_buffer_pages[X86_64_E1000_TX_DESCRIPTOR_COUNT];
+    u32 network_rx_ring_allocated;
+    u32 network_tx_ring_allocated;
+    u32 network_rx_head_initialized;
+    u32 network_rx_tail_initialized;
+    u32 network_tx_head_initialized;
+    u32 network_tx_tail_initialized;
+    u32 network_rx_ring_programmed;
+    u32 network_tx_ring_programmed;
+    u32 network_rx_enabled;
+    u32 network_tx_enabled;
+    u32 network_tx_packet_queued;
+    u32 network_tx_descriptor_command_set;
+    u32 network_tx_tail_advanced;
+    u32 network_tx_completion_observed;
+    u32 network_rx_poll_ready;
+    u32 network_rx_descriptors_inspected;
+    u32 network_rx_packets_observed;
+    u32 network_ring_foundation_ready;
     u32 network_driver_foundation_ready;
     u32 serial_bus_controllers;
     u32 usb_controllers;
