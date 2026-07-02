@@ -1,6 +1,16 @@
 #include "storage_hw.h"
+#include "console.h"
 #include "paging_builder.h"
 
+#define X86_64_PCI_CONFIG_ADDRESS 0x0CF8U
+#define X86_64_PCI_CONFIG_DATA 0x0CFCU
+#define X86_64_PCI_ENABLE 0x80000000U
+#define X86_64_PCI_MAX_BUS 256U
+#define X86_64_PCI_MAX_DEVICE 32U
+#define X86_64_PCI_MAX_FUNCTION 8U
+#define X86_64_PCI_VENDOR_NONE 0xFFFFU
+#define X86_64_PCI_CLASS_MULTIMEDIA 0x04U
+#define X86_64_PCI_SUBCLASS_AUDIO 0x03U
 #define X86_64_PCI_BAR_IO_SPACE 0x00000001U
 #define X86_64_PCI_BAR_MEM_MASK 0xFFFFFFF0U
 #define X86_64_PCI_BAR_MEM_TYPE_MASK 0x00000006U
@@ -11,6 +21,90 @@
 #define X86_64_NVME_REG_VS 0x0008U
 #define X86_64_NVME_REG_CSTS 0x001CU
 #define X86_64_NVME_CSTS_RDY 0x00000001U
+#define X86_64_HDA_REG_GCAP 0x0000U
+#define X86_64_HDA_REG_VMIN 0x0002U
+#define X86_64_HDA_REG_VMAJ 0x0003U
+#define X86_64_HDA_REG_OUTPAY 0x0004U
+#define X86_64_HDA_REG_INPAY 0x0006U
+#define X86_64_HDA_REG_GCTL 0x0008U
+#define X86_64_HDA_REG_STATESTS 0x000EU
+#define X86_64_HDA_REG_INTCTL 0x0020U
+#define X86_64_HDA_REG_INTSTS 0x0024U
+#define X86_64_HDA_REG_CORBSIZE 0x004EU
+#define X86_64_HDA_REG_RIRBSIZE 0x005EU
+
+struct x86_64_hda_audio_state {
+    u32 pci_ready;
+    u32 controllers;
+    u32 controller_found;
+    u32 bus;
+    u32 device;
+    u32 function;
+    u32 vendor_id;
+    u32 device_id;
+    u32 bar0_raw;
+    u32 bar0_memory;
+    u32 bar0_64bit;
+    u64 mmio_base;
+    u64 mmio_virtual_address;
+    u32 memory_space_enabled;
+    u32 bus_master_enabled;
+    u32 interrupt_line;
+    u32 interrupt_pin;
+    u32 mmio_bar_ready;
+    u32 mmio_mapped;
+    u32 registers_read;
+    u32 global_capabilities;
+    u32 version_major;
+    u32 version_minor;
+    u32 output_payload_capability;
+    u32 input_payload_capability;
+    u32 global_control;
+    u32 state_status;
+    u32 interrupt_control;
+    u32 interrupt_status;
+    u32 corb_size;
+    u32 rirb_size;
+    u32 codec_status_known;
+    u32 driver_foundation_ready;
+};
+
+static struct x86_64_hda_audio_state audio_state;
+
+static inline void outl(u16 port, u32 value)
+{
+    __asm__ volatile ("outl %0, %1" : : "a"(value), "Nd"(port));
+}
+
+static inline u32 inl(u16 port)
+{
+    u32 value;
+    __asm__ volatile ("inl %1, %0" : "=a"(value) : "Nd"(port));
+    return value;
+}
+
+static u32 pci_config_address(u32 bus, u32 device, u32 function, u32 offset)
+{
+    return X86_64_PCI_ENABLE |
+           ((bus & 0xFFU) << 16U) |
+           ((device & 0x1FU) << 11U) |
+           ((function & 0x07U) << 8U) |
+           (offset & 0xFCU);
+}
+
+static u32 pci_read32(u32 bus, u32 device, u32 function, u32 offset)
+{
+    outl((u16)X86_64_PCI_CONFIG_ADDRESS,
+         pci_config_address(bus, device, function, offset));
+    return inl((u16)X86_64_PCI_CONFIG_DATA);
+}
+
+static void pci_write32(u32 bus, u32 device, u32 function, u32 offset, u32 value)
+{
+    outl((u16)X86_64_PCI_CONFIG_ADDRESS,
+         pci_config_address(bus, device, function, offset));
+    outl((u16)X86_64_PCI_CONFIG_DATA, value);
+}
 
 static u32 ahci_bar_is_memory(u32 bar)
 {
@@ -44,10 +138,195 @@ static u32 mmio_in_builder_window(const struct x86_64_paging_builder_state *buil
             (physical_address < window_end)) ? 1U : 0U;
 }
 
+static u8 mmio_read8(u64 mmio_base, u32 register_offset)
+{
+    volatile const u8 *register8 = (volatile const u8 *)(mmio_base + (u64)register_offset);
+    return *register8;
+}
+
+static u16 mmio_read16(u64 mmio_base, u32 register_offset)
+{
+    volatile const u16 *register16 = (volatile const u16 *)(mmio_base + (u64)register_offset);
+    return *register16;
+}
+
 static u32 mmio_read32(u64 mmio_base, u32 register_offset)
 {
     volatile const u32 *register32 = (volatile const u32 *)(mmio_base + (u64)register_offset);
     return *register32;
+}
+
+static void clear_audio_state(void)
+{
+    u8 *bytes = (u8 *)&audio_state;
+    for (usize i = 0U; i < sizeof(audio_state); ++i) {
+        bytes[i] = 0U;
+    }
+}
+
+static u32 enable_pci_memory_bus_master(u32 bus, u32 device, u32 function, u32 command_status)
+{
+    u32 command = command_status & 0xFFFFU;
+    u32 status = command_status & 0xFFFF0000U;
+    command |= X86_64_PCI_COMMAND_MEMORY_SPACE | X86_64_PCI_COMMAND_BUS_MASTER;
+    pci_write32(bus, device, function, 0x04U, status | command);
+    return pci_read32(bus, device, function, 0x04U);
+}
+
+static void audio_scan_pci(void)
+{
+    clear_audio_state();
+    audio_state.pci_ready = 1U;
+
+    for (u32 bus = 0U; bus < X86_64_PCI_MAX_BUS; ++bus) {
+        for (u32 device = 0U; device < X86_64_PCI_MAX_DEVICE; ++device) {
+            u32 id = pci_read32(bus, device, 0U, 0x00U);
+            u32 header;
+            u32 function_limit;
+
+            if ((id & 0xFFFFU) == X86_64_PCI_VENDOR_NONE) {
+                continue;
+            }
+
+            header = pci_read32(bus, device, 0U, 0x0CU);
+            function_limit = (((header >> 16U) & 0x80U) != 0U) ?
+                X86_64_PCI_MAX_FUNCTION : 1U;
+
+            for (u32 function = 0U; function < function_limit; ++function) {
+                u32 function_id = pci_read32(bus, device, function, 0x00U);
+                u32 command_status;
+                u32 class_reg;
+                u32 class_code;
+                u32 subclass;
+                u32 bar0;
+                u32 interrupt_reg;
+
+                if ((function_id & 0xFFFFU) == X86_64_PCI_VENDOR_NONE) {
+                    continue;
+                }
+
+                command_status = pci_read32(bus, device, function, 0x04U);
+                class_reg = pci_read32(bus, device, function, 0x08U);
+                class_code = (class_reg >> 24U) & 0xFFU;
+                subclass = (class_reg >> 16U) & 0xFFU;
+
+                if ((class_code != X86_64_PCI_CLASS_MULTIMEDIA) ||
+                    (subclass != X86_64_PCI_SUBCLASS_AUDIO)) {
+                    continue;
+                }
+
+                audio_state.controllers++;
+                if (audio_state.controller_found != 0U) {
+                    continue;
+                }
+
+                command_status = enable_pci_memory_bus_master(bus, device, function, command_status);
+                bar0 = pci_read32(bus, device, function, 0x10U);
+                interrupt_reg = pci_read32(bus, device, function, 0x3CU);
+
+                audio_state.controller_found = 1U;
+                audio_state.bus = bus;
+                audio_state.device = device;
+                audio_state.function = function;
+                audio_state.vendor_id = function_id & 0xFFFFU;
+                audio_state.device_id = (function_id >> 16U) & 0xFFFFU;
+                audio_state.bar0_raw = bar0;
+                audio_state.bar0_memory = ahci_bar_is_memory(bar0);
+                audio_state.bar0_64bit = bar_is_64bit_memory(bar0);
+                audio_state.memory_space_enabled =
+                    ((command_status & X86_64_PCI_COMMAND_MEMORY_SPACE) != 0U) ? 1U : 0U;
+                audio_state.bus_master_enabled =
+                    ((command_status & X86_64_PCI_COMMAND_BUS_MASTER) != 0U) ? 1U : 0U;
+                audio_state.interrupt_line = interrupt_reg & 0xFFU;
+                audio_state.interrupt_pin = (interrupt_reg >> 8U) & 0xFFU;
+                if (audio_state.bar0_memory != 0U) {
+                    audio_state.mmio_base = (u64)(bar0 & X86_64_PCI_BAR_MEM_MASK);
+                    audio_state.mmio_bar_ready = (audio_state.mmio_base != 0ULL) ? 1U : 0U;
+                }
+            }
+        }
+    }
+}
+
+static void audio_read_hda_registers(void)
+{
+    if ((audio_state.mmio_mapped == 0U) ||
+        (audio_state.mmio_virtual_address == 0ULL)) {
+        return;
+    }
+
+    audio_state.global_capabilities = mmio_read16(audio_state.mmio_virtual_address, X86_64_HDA_REG_GCAP);
+    audio_state.version_minor = mmio_read8(audio_state.mmio_virtual_address, X86_64_HDA_REG_VMIN);
+    audio_state.version_major = mmio_read8(audio_state.mmio_virtual_address, X86_64_HDA_REG_VMAJ);
+    audio_state.output_payload_capability = mmio_read16(audio_state.mmio_virtual_address, X86_64_HDA_REG_OUTPAY);
+    audio_state.input_payload_capability = mmio_read16(audio_state.mmio_virtual_address, X86_64_HDA_REG_INPAY);
+    audio_state.global_control = mmio_read32(audio_state.mmio_virtual_address, X86_64_HDA_REG_GCTL);
+    audio_state.state_status = mmio_read16(audio_state.mmio_virtual_address, X86_64_HDA_REG_STATESTS);
+    audio_state.interrupt_control = mmio_read32(audio_state.mmio_virtual_address, X86_64_HDA_REG_INTCTL);
+    audio_state.interrupt_status = mmio_read32(audio_state.mmio_virtual_address, X86_64_HDA_REG_INTSTS);
+    audio_state.corb_size = mmio_read8(audio_state.mmio_virtual_address, X86_64_HDA_REG_CORBSIZE);
+    audio_state.rirb_size = mmio_read8(audio_state.mmio_virtual_address, X86_64_HDA_REG_RIRBSIZE);
+    audio_state.registers_read = 1U;
+    audio_state.codec_status_known = 1U;
+    audio_state.driver_foundation_ready =
+        ((audio_state.controller_found != 0U) &&
+         (audio_state.mmio_bar_ready != 0U) &&
+         (audio_state.mmio_mapped != 0U) &&
+         (audio_state.memory_space_enabled != 0U) &&
+         (audio_state.bus_master_enabled != 0U) &&
+         (audio_state.registers_read != 0U) &&
+         (audio_state.global_capabilities != 0U) &&
+         (audio_state.version_major != 0U)) ? 1U : 0U;
+}
+
+static void audio_apply_mapping_and_report(const struct x86_64_paging_builder_state *builder)
+{
+    audio_scan_pci();
+
+    if ((builder != 0) &&
+        (audio_state.mmio_bar_ready != 0U) &&
+        (mmio_in_builder_window(builder, audio_state.mmio_base) != 0U)) {
+        audio_state.mmio_virtual_address =
+            builder->ahci_mmio_virtual_base +
+            (audio_state.mmio_base - builder->ahci_mmio_physical_base);
+        audio_state.mmio_mapped = 1U;
+        audio_read_hda_registers();
+    }
+
+    x86_64_serial_write_line("x86_64 audio foundation online");
+    x86_64_serial_write_u32("Audio PCI ready: ", audio_state.pci_ready);
+    x86_64_serial_write_u32("Audio controllers: ", audio_state.controllers);
+    x86_64_serial_write_u32("Audio HDA controller found: ", audio_state.controller_found);
+    x86_64_serial_write_u32("Audio HDA bus: ", audio_state.bus);
+    x86_64_serial_write_u32("Audio HDA device: ", audio_state.device);
+    x86_64_serial_write_u32("Audio HDA function: ", audio_state.function);
+    x86_64_serial_write_hex32("Audio HDA vendor: 0x", audio_state.vendor_id);
+    x86_64_serial_write_hex32("Audio HDA device id: 0x", audio_state.device_id);
+    x86_64_serial_write_hex32("Audio HDA BAR0 raw: 0x", audio_state.bar0_raw);
+    x86_64_serial_write_u32("Audio HDA BAR0 memory: ", audio_state.bar0_memory);
+    x86_64_serial_write_u32("Audio HDA BAR0 64-bit: ", audio_state.bar0_64bit);
+    x86_64_serial_write_hex64("Audio HDA MMIO base: 0x", audio_state.mmio_base);
+    x86_64_serial_write_hex64("Audio HDA MMIO virtual: 0x", audio_state.mmio_virtual_address);
+    x86_64_serial_write_u32("Audio HDA memory space enabled: ", audio_state.memory_space_enabled);
+    x86_64_serial_write_u32("Audio HDA bus master enabled: ", audio_state.bus_master_enabled);
+    x86_64_serial_write_u32("Audio HDA interrupt line: ", audio_state.interrupt_line);
+    x86_64_serial_write_u32("Audio HDA interrupt pin: ", audio_state.interrupt_pin);
+    x86_64_serial_write_u32("Audio HDA MMIO BAR ready: ", audio_state.mmio_bar_ready);
+    x86_64_serial_write_u32("Audio HDA MMIO mapped: ", audio_state.mmio_mapped);
+    x86_64_serial_write_u32("Audio HDA registers read: ", audio_state.registers_read);
+    x86_64_serial_write_hex32("Audio HDA GCAP: 0x", audio_state.global_capabilities);
+    x86_64_serial_write_u32("Audio HDA version major: ", audio_state.version_major);
+    x86_64_serial_write_u32("Audio HDA version minor: ", audio_state.version_minor);
+    x86_64_serial_write_u32("Audio HDA output payload: ", audio_state.output_payload_capability);
+    x86_64_serial_write_u32("Audio HDA input payload: ", audio_state.input_payload_capability);
+    x86_64_serial_write_hex32("Audio HDA GCTL: 0x", audio_state.global_control);
+    x86_64_serial_write_hex32("Audio HDA STATESTS: 0x", audio_state.state_status);
+    x86_64_serial_write_hex32("Audio HDA INTCTL: 0x", audio_state.interrupt_control);
+    x86_64_serial_write_hex32("Audio HDA INTSTS: 0x", audio_state.interrupt_status);
+    x86_64_serial_write_u32("Audio HDA CORB size register: ", audio_state.corb_size);
+    x86_64_serial_write_u32("Audio HDA RIRB size register: ", audio_state.rirb_size);
+    x86_64_serial_write_u32("Audio HDA codec status known: ", audio_state.codec_status_known);
+    x86_64_serial_write_u32("Audio driver foundation ready: ", audio_state.driver_foundation_ready);
 }
 
 static void read_nvme_registers(struct x86_64_storage_hw_state *state)
@@ -176,4 +455,5 @@ void x86_64_storage_hw_apply_ahci_mapping(struct x86_64_storage_hw_state *state,
     }
 
     x86_64_pci_apply_e1000_mmio_mapping(builder);
+    audio_apply_mapping_and_report(builder);
 }
