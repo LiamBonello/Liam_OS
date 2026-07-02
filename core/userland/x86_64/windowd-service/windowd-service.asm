@@ -39,6 +39,12 @@ _start:
     mov edx, ready_text_len
     syscall
 
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
+    lea rsi, [rel pipeline_ready_text]
+    mov edx, pipeline_ready_text_len
+    syscall
+
 .service_loop:
     mov eax, LIAM_SYSCALL_WINDOW_PRESENT
     syscall
@@ -71,6 +77,10 @@ title_text_len equ $ - title_text
 ready_text:
     db "windowd-service ready", 10
 ready_text_len equ $ - ready_text
+
+pipeline_ready_text:
+    db "boot-pipeline: desktop compositor/window service ready", 10
+pipeline_ready_text_len equ $ - pipeline_ready_text
 
 failed_text:
     db "windowd-service failed", 10

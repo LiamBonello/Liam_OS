@@ -59,6 +59,12 @@ _start:
     mov edx, shell_banner_len
     syscall
 
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
+    lea rsi, [rel init_ready_text]
+    mov edx, init_ready_text_len
+    syscall
+
     mov eax, LIAM_SYSCALL_GET_ARG
     mov edi, LIAM_ARG_SHELL_MODE
     lea rsi, [rsp + LIAM_MODE_BUFFER_OFFSET]
@@ -1180,6 +1186,9 @@ section .rodata
 shell_banner:
     db "Liam_OS x86_64 shell online", 10
 shell_banner_len equ $ - shell_banner
+init_ready_text:
+    db "boot-pipeline: init ready", 10
+init_ready_text_len equ $ - init_ready_text
 shell_prompt:
     db "$ "
 shell_prompt_len equ $ - shell_prompt

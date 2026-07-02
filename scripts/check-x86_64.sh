@@ -96,6 +96,9 @@ require_marker() {
 }
 
 require_marker "Liam_OS x86_64 shell online"
+require_marker "boot-pipeline: GRUB ready"
+require_marker "boot-pipeline: Kernel ready"
+require_marker "boot-pipeline: init ready"
 require_marker "Framebuffer found: 1"
 require_marker "Framebuffer width: 1024"
 require_marker "Framebuffer height: 768"
@@ -265,7 +268,11 @@ require_marker "Liam_OS Text Editor"
 require_marker "text-editor: ready"
 require_marker "exec /bin/sessiond"
 require_marker "Liam_OS desktop session"
+require_marker "boot-pipeline: sessiond ready"
+require_marker "sessiond: starting desktop compositor/window service"
+require_marker "sessiond: desktop compositor/window service started"
 require_marker "sessiond: system window presented"
+require_marker "boot-pipeline: desktop ready"
 require_marker "sessiond: ready"
 
 printf '%s\n' 'x86_64 smoke test passed'

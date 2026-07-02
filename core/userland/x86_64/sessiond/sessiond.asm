@@ -8,6 +8,7 @@ bits 64
 %define LIAM_SYSCALL_SLEEP_TICKS 16
 %define LIAM_SYSCALL_INPUT_STATUS 17
 %define LIAM_SYSCALL_INPUT_EVENTS 18
+%define LIAM_SYSCALL_SPAWN 19
 %define LIAM_STDOUT 1
 %define LIAM_STATUS_BUFFER_LEN 1024
 %define LIAM_EVENT_BUFFER_LEN 48
@@ -28,6 +29,39 @@ _start:
     mov edx, title_text_len
     syscall
 
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
+    lea rsi, [rel session_reached_text]
+    mov edx, session_reached_text_len
+    syscall
+
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
+    lea rsi, [rel window_service_start_text]
+    mov edx, window_service_start_text_len
+    syscall
+
+    mov eax, LIAM_SYSCALL_SPAWN
+    lea rdi, [rel window_service_path]
+    syscall
+    test rax, rax
+    jle .window_service_failed
+
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
+    lea rsi, [rel window_service_started_text]
+    mov edx, window_service_started_text_len
+    syscall
+    jmp .desktop_status
+
+.window_service_failed:
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
+    lea rsi, [rel window_service_failed_text]
+    mov edx, window_service_failed_text_len
+    syscall
+
+.desktop_status:
     mov eax, LIAM_SYSCALL_DESKTOP_STATUS
     lea rdi, [rsp + LIAM_STATUS_BUFFER_OFFSET]
     mov esi, LIAM_STATUS_BUFFER_LEN
@@ -72,6 +106,12 @@ _start:
 .ready:
     mov eax, LIAM_SYSCALL_WRITE
     mov edi, LIAM_STDOUT
+    lea rsi, [rel desktop_ready_text]
+    mov edx, desktop_ready_text_len
+    syscall
+
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
     lea rsi, [rel ready_text]
     mov edx, ready_text_len
     syscall
@@ -106,6 +146,20 @@ section .rodata
 title_text:
     db "Liam_OS desktop session", 10
 title_text_len equ $ - title_text
+session_reached_text:
+    db "boot-pipeline: sessiond ready", 10
+session_reached_text_len equ $ - session_reached_text
+window_service_path:
+    db "/bin/windowd-service", 0
+window_service_start_text:
+    db "sessiond: starting desktop compositor/window service", 10
+window_service_start_text_len equ $ - window_service_start_text
+window_service_started_text:
+    db "sessiond: desktop compositor/window service started", 10
+window_service_started_text_len equ $ - window_service_started_text
+window_service_failed_text:
+    db "sessiond: desktop compositor/window service start failed", 10
+window_service_failed_text_len equ $ - window_service_failed_text
 status_failed_text:
     db "sessiond: desktop status unavailable", 10
 status_failed_text_len equ $ - status_failed_text
@@ -118,3 +172,6 @@ present_failed_text_len equ $ - present_failed_text
 ready_text:
     db "sessiond: ready", 10
 ready_text_len equ $ - ready_text
+desktop_ready_text:
+    db "boot-pipeline: desktop ready", 10
+desktop_ready_text_len equ $ - desktop_ready_text

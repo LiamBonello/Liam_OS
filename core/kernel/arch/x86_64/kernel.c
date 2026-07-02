@@ -692,6 +692,8 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     x86_64_serial_init();
 
     x86_64_boot_context_init(boot_magic, boot_info, &context);
+    x86_64_serial_write_line("boot-pipeline: GRUB ready");
+    x86_64_serial_write_line("boot-pipeline: Kernel ready");
     x86_64_cpuid_state_init(&cpuid_state);
     x86_64_pci_scan(&pci_state);
     x86_64_storage_hw_init(&storage_hw_state, &pci_state);
