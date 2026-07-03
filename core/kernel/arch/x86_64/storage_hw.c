@@ -45,6 +45,9 @@
 #define X86_64_HDA_REG_RIRBCTL 0x005CU
 #define X86_64_HDA_REG_RIRBSTS 0x005DU
 #define X86_64_HDA_REG_RIRBSIZE 0x005EU
+#define X86_64_HDA_REG_ICOI 0x0060U
+#define X86_64_HDA_REG_ICII 0x0064U
+#define X86_64_HDA_REG_ICIS 0x0068U
 #define X86_64_HDA_GCTL_CRST 0x00000001U
 #define X86_64_HDA_CORBRP_RESET 0x8000U
 #define X86_64_HDA_RIRBWP_RESET 0x8000U
@@ -53,6 +56,8 @@
 #define X86_64_HDA_CORBSTS_MEMORY_ERROR 0x01U
 #define X86_64_HDA_RIRBSTS_RESPONSE_INTERRUPT 0x01U
 #define X86_64_HDA_RIRBSTS_OVERRUN 0x04U
+#define X86_64_HDA_ICIS_BUSY 0x0001U
+#define X86_64_HDA_ICIS_RESPONSE_VALID 0x0002U
 #define X86_64_HDA_RING_SIZE_256 0x02U
 #define X86_64_HDA_RING_ENTRIES 256U
 #define X86_64_HDA_VERB_GET_PARAMETER 0xF00U
@@ -128,6 +133,9 @@ struct x86_64_hda_audio_state
     u32 codec_last_rirb_wp_before;
     u32 codec_last_rirb_wp_after;
     u32 codec_last_rirb_status;
+    u32 codec_immediate_commands_issued;
+    u32 codec_immediate_responses_observed;
+    u32 codec_immediate_last_status;
     u32 codec_function_group_start;
     u32 codec_function_group_count;
     u32 codec_function_group_node;
@@ -569,6 +577,52 @@ static u32 audio_codec_address_from_state(void)
     return 0U;
 }
 
+static u32 audio_issue_immediate_codec_verb(u32 codec, u32 node, u32 verb, u32 payload, u32 *response)
+{
+    u64 mmio = audio_state.mmio_virtual_address;
+    u32 command;
+
+    if ((mmio == 0ULL) || (response == (u32 *)0)) {
+        return 0U;
+    }
+
+    for (u32 i = 0U; i < X86_64_HDA_SPIN_LIMIT; ++i) {
+        if ((mmio_read16(mmio, X86_64_HDA_REG_ICIS) & X86_64_HDA_ICIS_BUSY) == 0U) {
+            break;
+        }
+        if (i + 1U == X86_64_HDA_SPIN_LIMIT) {
+            audio_state.codec_immediate_last_status = mmio_read16(mmio, X86_64_HDA_REG_ICIS);
+            return 0U;
+        }
+    }
+
+    mmio_write16(mmio, X86_64_HDA_REG_ICIS, X86_64_HDA_ICIS_RESPONSE_VALID);
+
+    command = ((codec & 0x0FU) << 28U) |
+              ((node & 0xFFU) << 20U) |
+              ((verb & 0xFFFU) << 8U) |
+              (payload & 0xFFU);
+
+    mmio_write32(mmio, X86_64_HDA_REG_ICOI, command);
+    mmio_write16(mmio, X86_64_HDA_REG_ICIS, X86_64_HDA_ICIS_BUSY);
+    audio_state.codec_immediate_commands_issued++;
+
+    for (u32 i = 0U; i < X86_64_HDA_SPIN_LIMIT; ++i) {
+        u32 status = mmio_read16(mmio, X86_64_HDA_REG_ICIS);
+        audio_state.codec_immediate_last_status = status;
+        if (((status & X86_64_HDA_ICIS_BUSY) == 0U) &&
+            ((status & X86_64_HDA_ICIS_RESPONSE_VALID) != 0U)) {
+            *response = mmio_read32(mmio, X86_64_HDA_REG_ICII);
+            mmio_write16(mmio, X86_64_HDA_REG_ICIS, X86_64_HDA_ICIS_RESPONSE_VALID);
+            audio_state.codec_immediate_responses_observed++;
+            audio_state.codec_response_observed = 1U;
+            return 1U;
+        }
+    }
+
+    return 0U;
+}
+
 static u32 audio_issue_codec_verb(u32 codec, u32 node, u32 verb, u32 payload, u32 *response)
 {
     volatile u32 *corb = (volatile u32 *)audio_state.corb_virtual_address;
@@ -638,7 +692,7 @@ static u32 audio_issue_codec_verb(u32 codec, u32 node, u32 verb, u32 payload, u3
         }
     }
 
-    return 0U;
+    return audio_issue_immediate_codec_verb(codec, node, verb, payload, response);
 }
 
 static void audio_enumerate_codec_topology(void)
@@ -811,6 +865,9 @@ static void audio_apply_mapping_and_report(const struct x86_64_paging_builder_st
     x86_64_serial_write_u32("Audio HDA last RIRB WP before: ", audio_state.codec_last_rirb_wp_before);
     x86_64_serial_write_u32("Audio HDA last RIRB WP after: ", audio_state.codec_last_rirb_wp_after);
     x86_64_serial_write_hex32("Audio HDA last RIRB status: 0x", audio_state.codec_last_rirb_status);
+    x86_64_serial_write_u32("Audio HDA immediate commands issued: ", audio_state.codec_immediate_commands_issued);
+    x86_64_serial_write_u32("Audio HDA immediate responses observed: ", audio_state.codec_immediate_responses_observed);
+    x86_64_serial_write_hex32("Audio HDA immediate last status: 0x", audio_state.codec_immediate_last_status);
     x86_64_serial_write_hex32("Audio HDA codec vendor response: 0x", audio_state.codec_vendor_response);
     x86_64_serial_write_hex32("Audio HDA codec revision response: 0x", audio_state.codec_revision_response);
     x86_64_serial_write_hex32("Audio HDA root node response: 0x", audio_state.codec_root_node_response);
