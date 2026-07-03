@@ -93,6 +93,7 @@ struct x86_64_e1000_tx_descriptor {
 };
 
 static struct x86_64_pci_state *last_pci_scan_state;
+static struct x86_64_pci_state published_pci_state;
 
 static inline void outl(u16 port, u32 value)
 {
@@ -1210,6 +1211,7 @@ void x86_64_pci_scan(struct x86_64_pci_state *state)
 
     report_network_foundation(state);
     report_usb_hid_foundation(state);
+    published_pci_state = *state;
 }
 
 void x86_64_pci_apply_e1000_mmio_mapping(const struct x86_64_paging_builder_state *builder)
@@ -1238,4 +1240,10 @@ void x86_64_pci_apply_e1000_mmio_mapping(const struct x86_64_paging_builder_stat
 
     probe_e1000_mmio_registers(state);
     report_network_foundation(state);
+    published_pci_state = *state;
+}
+
+const struct x86_64_pci_state *x86_64_pci_get_state(void)
+{
+    return &published_pci_state;
 }

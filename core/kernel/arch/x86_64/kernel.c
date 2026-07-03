@@ -841,6 +841,9 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
          (persistent_etc_ready != 0U) &&
          (persistent_config_ready != 0U) &&
          (persistent_config_matches(persistent_config, (u32)(sizeof(persistent_config) - 1U)) != 0U)) ? 1U : 0U;
+    x86_64_ahci_publish_state(&ahci_state);
+    x86_64_nvme_publish_state(&nvme_state);
+    x86_64_storage_hw_publish_state(&storage_hw_state);
     x86_64_framebuffer_init(&framebuffer_state, &context.boot_info, &paging_builder);
     x86_64_framebuffer_run_smoke(&framebuffer_state);
     x86_64_heap_init(&heap_state, &paging_plan);

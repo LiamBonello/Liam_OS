@@ -121,5 +121,6 @@ struct x86_64_pci_state {
 
 void x86_64_pci_scan(struct x86_64_pci_state *state);
 void x86_64_pci_apply_e1000_mmio_mapping(const struct x86_64_paging_builder_state *builder);
+const struct x86_64_pci_state *x86_64_pci_get_state(void);
 
 #endif

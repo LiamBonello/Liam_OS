@@ -218,6 +218,7 @@ struct x86_64_hda_audio_state
 };
 
 static struct x86_64_hda_audio_state audio_state;
+static struct x86_64_storage_hw_state published_storage_hw_state;
 
 static inline void outl(u16 port, u32 value)
 {
@@ -1431,6 +1432,7 @@ void x86_64_storage_hw_init(struct x86_64_storage_hw_state *state,
     }
 
     state->initialized = 1U;
+    x86_64_storage_hw_publish_state(state);
 }
 
 void x86_64_storage_hw_apply_ahci_mapping(struct x86_64_storage_hw_state *state,
@@ -1462,4 +1464,45 @@ void x86_64_storage_hw_apply_ahci_mapping(struct x86_64_storage_hw_state *state,
 
     x86_64_pci_apply_e1000_mmio_mapping(builder);
     audio_apply_mapping_and_report(builder);
+    x86_64_storage_hw_publish_state(state);
+}
+
+void x86_64_storage_hw_publish_state(const struct x86_64_storage_hw_state *state)
+{
+    if (state == (const struct x86_64_storage_hw_state *)0) {
+        return;
+    }
+
+    published_storage_hw_state = *state;
+}
+
+const struct x86_64_storage_hw_state *x86_64_storage_hw_get_state(void)
+{
+    return &published_storage_hw_state;
+}
+
+void x86_64_audio_get_runtime_status(struct x86_64_audio_runtime_status *status)
+{
+    if (status == (struct x86_64_audio_runtime_status *)0) {
+        return;
+    }
+
+    status->hda_controller_found = audio_state.controller_found;
+    status->hda_controller_ready =
+        ((audio_state.controller_found != 0U) &&
+         (audio_state.mmio_bar_ready != 0U) &&
+         (audio_state.mmio_mapped != 0U) &&
+         (audio_state.controller_reset_ready != 0U) &&
+         (audio_state.command_ring_ready != 0U)) ? 1U : 0U;
+    status->codec_topology_ready = audio_state.codec_topology_ready;
+    status->output_path_ready = audio_state.codec_output_path_ready;
+    status->output_stream_ready = audio_state.output_stream_ready;
+    status->output_runtime_ready = audio_state.output_runtime_ready;
+    status->stream_started = audio_state.output_stream_started;
+    status->run_latched = audio_state.output_stream_run_latched;
+    status->lpib_sampled = audio_state.output_stream_lpib_sampled;
+    status->lpib_before = audio_state.output_stream_lpib_before;
+    status->lpib_after = audio_state.output_stream_lpib_after;
+    status->lpib_advanced = audio_state.output_stream_lpib_advanced;
+    status->driver_foundation_ready = audio_state.driver_foundation_ready;
 }

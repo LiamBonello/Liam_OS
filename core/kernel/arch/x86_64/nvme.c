@@ -67,6 +67,7 @@ static u32 io_cq_phase;
 static u16 next_command_id;
 static struct x86_64_nvme_state *active_nvme_state;
 static const struct x86_64_storage_hw_state *active_nvme_storage;
+static struct x86_64_nvme_state published_nvme_state;
 
 static void clear_bytes(void *ptr, usize size)
 {
@@ -605,4 +606,18 @@ u32 x86_64_nvme_write_sector(struct x86_64_nvme_state *state,
 
     copy_bytes((void *)state->dma_page, buffer, X86_64_NVME_SECTOR_BYTES);
     return submit_sector_io(state, active_nvme_storage, lba, X86_64_NVME_IO_WRITE);
+}
+
+void x86_64_nvme_publish_state(const struct x86_64_nvme_state *state)
+{
+    if (state == (const struct x86_64_nvme_state *)0) {
+        return;
+    }
+
+    published_nvme_state = *state;
+}
+
+const struct x86_64_nvme_state *x86_64_nvme_get_state(void)
+{
+    return &published_nvme_state;
 }

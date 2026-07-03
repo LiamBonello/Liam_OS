@@ -27,7 +27,9 @@
 #define X86_64_SYSCALL_SERVICE_SPAWN 19U
 #define X86_64_SYSCALL_SERVICE_MKDIR 20U
 #define X86_64_SYSCALL_SERVICE_UNLINK 21U
-#define X86_64_SYSCALL_SERVICE_COUNT 21U
+#define X86_64_SYSCALL_SERVICE_AUDIO_STATUS 22U
+#define X86_64_SYSCALL_SERVICE_DEVICE_STATUS 23U
+#define X86_64_SYSCALL_SERVICE_COUNT 23U
 #define X86_64_SYSCALL_SERVICE_COUNT_OK 1U
 #define X86_64_MSR_IA32_EFER 0xC0000080ULL
 #define X86_64_MSR_IA32_STAR 0xC0000081ULL
@@ -81,6 +83,8 @@ struct x86_64_syscall_abi_state {
     u32 service_spawn_planned;
     u32 service_mkdir_planned;
     u32 service_unlink_planned;
+    u32 service_audio_status_planned;
+    u32 service_device_status_planned;
     u32 syscall_abi_ok;
     u32 syscall_entry_ready;
     u64 entry_lstar_target;
@@ -139,6 +143,10 @@ static inline void x86_64_syscall_abi_init(struct x86_64_syscall_abi_state *stat
     state->service_spawn_planned = (X86_64_SYSCALL_SERVICE_SPAWN == 19U) ? 1U : 0U;
     state->service_mkdir_planned = (X86_64_SYSCALL_SERVICE_MKDIR == 20U) ? 1U : 0U;
     state->service_unlink_planned = (X86_64_SYSCALL_SERVICE_UNLINK == 21U) ? 1U : 0U;
+    state->service_audio_status_planned =
+        (X86_64_SYSCALL_SERVICE_AUDIO_STATUS == 22U) ? 1U : 0U;
+    state->service_device_status_planned =
+        (X86_64_SYSCALL_SERVICE_DEVICE_STATUS == 23U) ? 1U : 0U;
     state->planned_star_value = X86_64_SYSCALL_STAR_VALUE;
     state->planned_fmask_value = X86_64_SYSCALL_FMASK_VALUE;
     state->ia32_efer_msr = X86_64_MSR_IA32_EFER;
@@ -188,7 +196,9 @@ static inline void x86_64_syscall_abi_init(struct x86_64_syscall_abi_state *stat
                              (state->service_input_events_planned != 0U) &&
                              (state->service_spawn_planned != 0U) &&
                              (state->service_mkdir_planned != 0U) &&
-                             (state->service_unlink_planned != 0U)) ? 1U : 0U;
+                             (state->service_unlink_planned != 0U) &&
+                             (state->service_audio_status_planned != 0U) &&
+                             (state->service_device_status_planned != 0U)) ? 1U : 0U;
     state->syscall_entry_ready = ((state->syscall_abi_ok != 0U) &&
                                   (state->entry_stub_installed != 0U)) ? 1U : 0U;
 }
@@ -231,6 +241,8 @@ static inline void x86_64_syscall_abi_report(const struct x86_64_syscall_abi_sta
     x86_64_serial_write_u32("Syscall spawn planned: ", state->service_spawn_planned);
     x86_64_serial_write_u32("Syscall mkdir planned: ", state->service_mkdir_planned);
     x86_64_serial_write_u32("Syscall unlink planned: ", state->service_unlink_planned);
+    x86_64_serial_write_u32("Syscall audio status planned: ", state->service_audio_status_planned);
+    x86_64_serial_write_u32("Syscall device status planned: ", state->service_device_status_planned);
     x86_64_serial_write_u32("Syscall MSR programming deferred: ", state->msr_programming_deferred);
     x86_64_serial_write_u32("Syscall MSR programming required: ", state->msr_programming_required);
     x86_64_serial_write_u32("Syscall user entry deferred: ", state->user_entry_deferred);

@@ -32,6 +32,8 @@
 #define X86_64_AHCI_ENGINE_SPIN_LIMIT 100000U
 #define X86_64_AHCI_COMMAND_SPIN_LIMIT 1000000U
 
+static struct x86_64_ahci_state published_ahci_state;
+
 struct x86_64_ahci_hba_memory {
     volatile u32 cap;
     volatile u32 ghc;
@@ -659,4 +661,18 @@ void x86_64_ahci_probe(struct x86_64_ahci_state *state,
     }
 
     state->initialized = 1U;
+}
+
+void x86_64_ahci_publish_state(const struct x86_64_ahci_state *state)
+{
+    if (state == (const struct x86_64_ahci_state *)0) {
+        return;
+    }
+
+    published_ahci_state = *state;
+}
+
+const struct x86_64_ahci_state *x86_64_ahci_get_state(void)
+{
+    return &published_ahci_state;
 }

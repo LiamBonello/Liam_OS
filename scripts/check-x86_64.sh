@@ -44,6 +44,20 @@ timeout 220s sh -c '
     sleep 6
     printf "wait\n"
     sleep 4
+    printf "version\n"
+    sleep 2
+    printf "exec /bin/device-manager\n"
+    sleep 5
+    printf "wait\n"
+    sleep 4
+    printf "exec /bin/audiod\n"
+    sleep 5
+    printf "wait\n"
+    sleep 4
+    printf "exec /bin/device-manager\n"
+    sleep 5
+    printf "wait\n"
+    sleep 4
     printf "exec /bin/terminal\n"
     sleep 7
     printf "/bin/terminal\n"
@@ -480,6 +494,19 @@ require_marker "desktop.theme=system"
 require_marker "storage-persistent-config-read ok"
 require_marker "storage-persistent-config-delete ok"
 require_marker "storage-persistent-vfs ok"
+require_marker "Liam_OS Audio Service"
+require_marker "audio-foundation-ready 1"
+require_marker "audio-runtime-ready 1"
+require_marker "audio-stream-started 1"
+require_marker "audio-run-latched 1"
+require_marker "audio-lpib-sampled 1"
+require_marker "audiod: ready"
+require_marker "Liam_OS Device Manager"
+require_marker "device-audio-ready 1"
+require_marker "device-input-ready 1"
+require_marker "device-storage-ready 1"
+require_marker "device-graphics-ready 1"
+require_marker "device-manager: ready"
 require_marker "Liam_OS Terminal"
 require_marker "terminal: ready"
 require_marker "Liam_OS File Manager"

@@ -3,8 +3,12 @@
 
 extern const u8 x86_64_user_eventd_image_start[];
 extern const u8 x86_64_user_eventd_image_end[];
+extern const u8 x86_64_user_audiod_image_start[];
+extern const u8 x86_64_user_audiod_image_end[];
 extern const u8 x86_64_user_datatest_image_start[];
 extern const u8 x86_64_user_datatest_image_end[];
+extern const u8 x86_64_user_device_manager_image_start[];
+extern const u8 x86_64_user_device_manager_image_end[];
 extern const u8 x86_64_user_file_manager_image_start[];
 extern const u8 x86_64_user_file_manager_image_end[];
 extern const u8 x86_64_user_hello_image_start[];
@@ -68,7 +72,9 @@ static const char x86_64_vfs_dir_root[] =
     "usr\n";
 
 static const char x86_64_vfs_dir_bin[] =
+    "audiod\n"
     "datatest\n"
+    "device-manager\n"
     "eventd\n"
     "file-manager\n"
     "hello\n"
@@ -122,7 +128,9 @@ static const char x86_64_vfs_file_help[] =
     "Available commands:\n"
     "help, about, version, pid, ps, deskcheck, wait, echo, ls, cat, stat, exec, clear, exit\n"
     "Executable files:\n"
+    "/bin/audiod\n"
     "/bin/datatest\n"
+    "/bin/device-manager\n"
     "/bin/eventd\n"
     "/bin/file-manager\n"
     "/bin/hello\n"
@@ -141,7 +149,9 @@ static const char x86_64_vfs_file_help[] =
 static const char x86_64_vfs_file_files[] =
     "/\n"
     "/bin\n"
+    "/bin/audiod\n"
     "/bin/datatest\n"
+    "/bin/device-manager\n"
     "/bin/eventd\n"
     "/bin/file-manager\n"
     "/bin/hello\n"
@@ -183,7 +193,9 @@ static const struct x86_64_vfs_node x86_64_vfs_nodes[] = {
     {"/tmp", (const u8 *)0, 0ULL, X86_64_VFS_NODE_DIRECTORY},
     {"/usr", (const u8 *)x86_64_vfs_dir_usr, sizeof(x86_64_vfs_dir_usr) - 1ULL, X86_64_VFS_NODE_DIRECTORY},
     {"/usr/share", (const u8 *)x86_64_vfs_dir_usr_share, sizeof(x86_64_vfs_dir_usr_share) - 1ULL, X86_64_VFS_NODE_DIRECTORY},
+    {"/bin/audiod", x86_64_user_audiod_image_start, 0ULL, X86_64_VFS_NODE_EXECUTABLE},
     {"/bin/datatest", x86_64_user_datatest_image_start, 0ULL, X86_64_VFS_NODE_EXECUTABLE},
+    {"/bin/device-manager", x86_64_user_device_manager_image_start, 0ULL, X86_64_VFS_NODE_EXECUTABLE},
     {"/bin/eventd", x86_64_user_eventd_image_start, 0ULL, X86_64_VFS_NODE_EXECUTABLE},
     {"/bin/file-manager", x86_64_user_file_manager_image_start, 0ULL, X86_64_VFS_NODE_EXECUTABLE},
     {"/bin/hello", x86_64_user_hello_image_start, 0ULL, X86_64_VFS_NODE_EXECUTABLE},
@@ -720,11 +732,17 @@ static u64 x86_64_vfs_build_directory_listing(const char *directory)
 
 static u64 x86_64_vfs_executable_size(const u8 *data)
 {
+    if (data == x86_64_user_audiod_image_start) {
+        return (u64)(x86_64_user_audiod_image_end - x86_64_user_audiod_image_start);
+    }
     if (data == x86_64_user_eventd_image_start) {
         return (u64)(x86_64_user_eventd_image_end - x86_64_user_eventd_image_start);
     }
     if (data == x86_64_user_datatest_image_start) {
         return (u64)(x86_64_user_datatest_image_end - x86_64_user_datatest_image_start);
+    }
+    if (data == x86_64_user_device_manager_image_start) {
+        return (u64)(x86_64_user_device_manager_image_end - x86_64_user_device_manager_image_start);
     }
     if (data == x86_64_user_file_manager_image_start) {
         return (u64)(x86_64_user_file_manager_image_end - x86_64_user_file_manager_image_start);

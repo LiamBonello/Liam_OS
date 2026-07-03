@@ -1,7 +1,11 @@
 global x86_64_user_init_image_start
 global x86_64_user_init_image_end
+global x86_64_user_audiod_image_start
+global x86_64_user_audiod_image_end
 global x86_64_user_datatest_image_start
 global x86_64_user_datatest_image_end
+global x86_64_user_device_manager_image_start
+global x86_64_user_device_manager_image_end
 global x86_64_user_eventd_image_start
 global x86_64_user_eventd_image_end
 global x86_64_user_file_manager_image_start
@@ -38,9 +42,19 @@ x86_64_user_init_image_start:
 x86_64_user_init_image_end:
 
 align 16
+x86_64_user_audiod_image_start:
+    incbin "build/x86_64/userland/audiod.elf"
+x86_64_user_audiod_image_end:
+
+align 16
 x86_64_user_datatest_image_start:
     incbin "build/x86_64/userland/datatest.elf"
 x86_64_user_datatest_image_end:
+
+align 16
+x86_64_user_device_manager_image_start:
+    incbin "build/x86_64/userland/device-manager.elf"
+x86_64_user_device_manager_image_end:
 
 align 16
 x86_64_user_eventd_image_start:

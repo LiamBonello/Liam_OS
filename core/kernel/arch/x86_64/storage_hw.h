@@ -40,9 +40,28 @@ struct x86_64_storage_hw_state {
     u32 persistent_ready;
 };
 
+struct x86_64_audio_runtime_status {
+    u32 hda_controller_found;
+    u32 hda_controller_ready;
+    u32 codec_topology_ready;
+    u32 output_path_ready;
+    u32 output_stream_ready;
+    u32 output_runtime_ready;
+    u32 stream_started;
+    u32 run_latched;
+    u32 lpib_sampled;
+    u32 lpib_before;
+    u32 lpib_after;
+    u32 lpib_advanced;
+    u32 driver_foundation_ready;
+};
+
 void x86_64_storage_hw_init(struct x86_64_storage_hw_state *state,
                             const struct x86_64_pci_state *pci_state);
 void x86_64_storage_hw_apply_ahci_mapping(struct x86_64_storage_hw_state *state,
                                           const struct x86_64_paging_builder_state *builder);
+void x86_64_storage_hw_publish_state(const struct x86_64_storage_hw_state *state);
+const struct x86_64_storage_hw_state *x86_64_storage_hw_get_state(void);
+void x86_64_audio_get_runtime_status(struct x86_64_audio_runtime_status *status);
 
 #endif

@@ -4,19 +4,16 @@ bits 64
 %define LIAM_SYSCALL_WRITE 2
 %define LIAM_SYSCALL_PS 11
 %define LIAM_SYSCALL_TICKS 15
+%define LIAM_SYSCALL_AUDIO_STATUS 22
+%define LIAM_SYSCALL_DEVICE_STATUS 23
 %define LIAM_STDOUT 1
-%define LIAM_PS_BUFFER_LEN 1024
+%define LIAM_PS_BUFFER_LEN 2048
 %define LIAM_DEC_BUFFER_LEN 24
-%define LIAM_STACK_BYTES (LIAM_PS_BUFFER_LEN + LIAM_DEC_BUFFER_LEN)
-%define LIAM_PS_BUFFER_OFFSET 0
-%define LIAM_DEC_BUFFER_OFFSET LIAM_PS_BUFFER_LEN
 
 section .text
 global _start
 
 _start:
-    sub rsp, LIAM_STACK_BYTES
-
     mov eax, LIAM_SYSCALL_WRITE
     mov edi, LIAM_STDOUT
     lea rsi, [rel title_text]
@@ -37,7 +34,35 @@ _start:
     call write_rax_decimal_newline
 
     mov eax, LIAM_SYSCALL_PS
-    lea rdi, [rsp + LIAM_PS_BUFFER_OFFSET]
+    lea rdi, [rel ps_buffer]
+    mov esi, LIAM_PS_BUFFER_LEN
+    syscall
+    test rax, rax
+    jle .audio
+
+    mov rdx, rax
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
+    lea rsi, [rel ps_buffer]
+    syscall
+
+.audio:
+    mov eax, LIAM_SYSCALL_AUDIO_STATUS
+    lea rdi, [rel ps_buffer]
+    mov esi, LIAM_PS_BUFFER_LEN
+    syscall
+    test rax, rax
+    jle .devices
+
+    mov rdx, rax
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
+    lea rsi, [rel ps_buffer]
+    syscall
+
+.devices:
+    mov eax, LIAM_SYSCALL_DEVICE_STATUS
+    lea rdi, [rel ps_buffer]
     mov esi, LIAM_PS_BUFFER_LEN
     syscall
     test rax, rax
@@ -46,7 +71,7 @@ _start:
     mov rdx, rax
     mov eax, LIAM_SYSCALL_WRITE
     mov edi, LIAM_STDOUT
-    lea rsi, [rsp + LIAM_PS_BUFFER_OFFSET]
+    lea rsi, [rel ps_buffer]
     syscall
 
 .ready:
@@ -61,7 +86,7 @@ _start:
     syscall
 
 write_rax_decimal_newline:
-    lea rdi, [rsp + LIAM_DEC_BUFFER_OFFSET + LIAM_DEC_BUFFER_LEN]
+    lea rdi, [rel dec_buffer + LIAM_DEC_BUFFER_LEN]
     xor ecx, ecx
     cmp rax, 0
     jne .decimal_convert_loop
@@ -108,3 +133,10 @@ ready_text_len equ $ - ready_text
 newline_text:
     db 10
 newline_text_len equ $ - newline_text
+
+section .bss
+align 16
+ps_buffer:
+    resb LIAM_PS_BUFFER_LEN
+dec_buffer:
+    resb LIAM_DEC_BUFFER_LEN

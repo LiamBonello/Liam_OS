@@ -4,15 +4,15 @@ bits 64
 %define LIAM_SYSCALL_WRITE 2
 %define LIAM_SYSCALL_DESKTOP_STATUS 13
 %define LIAM_SYSCALL_INPUT_STATUS 17
+%define LIAM_SYSCALL_AUDIO_STATUS 22
+%define LIAM_SYSCALL_DEVICE_STATUS 23
 %define LIAM_STDOUT 1
-%define LIAM_BUFFER_LEN 1024
+%define LIAM_BUFFER_LEN 2048
 
 section .text
 global _start
 
 _start:
-    sub rsp, LIAM_BUFFER_LEN
-
     mov eax, LIAM_SYSCALL_WRITE
     mov edi, LIAM_STDOUT
     lea rsi, [rel title_text]
@@ -20,7 +20,7 @@ _start:
     syscall
 
     mov eax, LIAM_SYSCALL_DESKTOP_STATUS
-    mov rdi, rsp
+    lea rdi, [rel status_buffer]
     mov esi, LIAM_BUFFER_LEN
     syscall
     test rax, rax
@@ -29,12 +29,40 @@ _start:
     mov rdx, rax
     mov eax, LIAM_SYSCALL_WRITE
     mov edi, LIAM_STDOUT
-    mov rsi, rsp
+    lea rsi, [rel status_buffer]
     syscall
 
 .input:
     mov eax, LIAM_SYSCALL_INPUT_STATUS
-    mov rdi, rsp
+    lea rdi, [rel status_buffer]
+    mov esi, LIAM_BUFFER_LEN
+    syscall
+    test rax, rax
+    jle .audio
+
+    mov rdx, rax
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
+    lea rsi, [rel status_buffer]
+    syscall
+
+.audio:
+    mov eax, LIAM_SYSCALL_AUDIO_STATUS
+    lea rdi, [rel status_buffer]
+    mov esi, LIAM_BUFFER_LEN
+    syscall
+    test rax, rax
+    jle .devices
+
+    mov rdx, rax
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
+    lea rsi, [rel status_buffer]
+    syscall
+
+.devices:
+    mov eax, LIAM_SYSCALL_DEVICE_STATUS
+    lea rdi, [rel status_buffer]
     mov esi, LIAM_BUFFER_LEN
     syscall
     test rax, rax
@@ -43,7 +71,7 @@ _start:
     mov rdx, rax
     mov eax, LIAM_SYSCALL_WRITE
     mov edi, LIAM_STDOUT
-    mov rsi, rsp
+    lea rsi, [rel status_buffer]
     syscall
 
 .ready:
@@ -64,3 +92,8 @@ title_text_len equ $ - title_text
 ready_text:
     db "settings: ready", 10
 ready_text_len equ $ - ready_text
+
+section .bss
+align 16
+status_buffer:
+    resb LIAM_BUFFER_LEN

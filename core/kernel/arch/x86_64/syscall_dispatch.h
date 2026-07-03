@@ -3,9 +3,11 @@
 
 #include "boot_info.h"
 #include "console.h"
+#include "device_services.h"
 #include "desktop_services.h"
 #include "idt.h"
 #include "process.h"
+#include "storage_hw.h"
 #include "syscall.h"
 #include "types.h"
 #include "userland.h"
@@ -78,6 +80,10 @@ struct x86_64_syscall_dispatch_state {
     u32 input_events_empty_ok;
     u32 input_events_fault_ok;
     u32 input_event_cursor;
+    u32 audio_status_ok;
+    u32 audio_status_fault_ok;
+    u32 device_status_ok;
+    u32 device_status_fault_ok;
     u32 exec_fault_ok;
     u32 exec_path_found;
     u32 exec_type_ok;
@@ -307,6 +313,133 @@ static inline u64 x86_64_syscall_format_input_status(char *buffer, u64 size)
     return offset;
 }
 
+static inline void x86_64_syscall_terminate_snapshot(char *buffer, u64 size, u64 offset)
+{
+    if (size == 0ULL) {
+        return;
+    }
+
+    if (offset < size) {
+        buffer[offset] = '\0';
+    } else {
+        buffer[size - 1ULL] = '\0';
+    }
+}
+
+static inline u64 x86_64_syscall_format_audio_status(char *buffer, u64 size)
+{
+    struct x86_64_audio_runtime_status audio;
+    x86_64_audio_get_runtime_status(&audio);
+
+    u64 offset = 0ULL;
+    offset = x86_64_syscall_append_string(buffer, size, offset, "Liam_OS Audio Service\n");
+    offset = x86_64_syscall_append_string(buffer, size, offset, "audio-hda-found ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, audio.hda_controller_found);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "audio-controller-ready ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, audio.hda_controller_ready);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "audio-codec-topology-ready ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, audio.codec_topology_ready);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "audio-output-path-ready ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, audio.output_path_ready);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "audio-output-stream-ready ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, audio.output_stream_ready);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "audio-runtime-ready ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, audio.output_runtime_ready);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "audio-stream-started ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, audio.stream_started);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "audio-run-latched ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, audio.run_latched);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "audio-lpib-sampled ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, audio.lpib_sampled);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "audio-lpib-before ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, audio.lpib_before);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "audio-lpib-after ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, audio.lpib_after);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "audio-lpib-advanced ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, audio.lpib_advanced);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "audio-foundation-ready ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, audio.driver_foundation_ready);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+
+    x86_64_syscall_terminate_snapshot(buffer, size, offset);
+    return offset;
+}
+
+static inline u64 x86_64_syscall_format_device_status(char *buffer, u64 size)
+{
+    struct x86_64_device_services_status devices;
+    x86_64_device_services_get_status(&devices);
+
+    u64 offset = 0ULL;
+    offset = x86_64_syscall_append_string(buffer, size, offset, "Liam_OS Device Manager\n");
+    offset = x86_64_syscall_append_string(buffer, size, offset, "device-manager-ready ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, devices.device_manager_ready);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "device-storage-ready ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, devices.storage_ready);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "device-storage-ahci-found ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, devices.storage_ahci_found);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "device-storage-ahci-ready ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, devices.storage_ahci_ready);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "device-storage-nvme-found ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, devices.storage_nvme_found);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "device-storage-nvme-ready ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, devices.storage_nvme_ready);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "device-storage-block-ready ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, devices.storage_block_ready);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "device-network-e1000-found ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, devices.network_e1000_found);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "device-network-e1000-ready ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, devices.network_e1000_ready);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "device-input-ready ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, devices.input_ready);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "device-input-keyboard-ready ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, devices.input_keyboard_ready);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "device-input-mouse-ready ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, devices.input_mouse_ready);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "device-input-cursor-ready ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, devices.input_cursor_ready);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "device-graphics-ready ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, devices.graphics_window_ready);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "device-audio-ready ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, devices.audio_ready);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "device-audio-hda-found ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, devices.audio_hda_found);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+    offset = x86_64_syscall_append_string(buffer, size, offset, "device-audio-runtime-ready ");
+    offset = x86_64_syscall_append_u32(buffer, size, offset, devices.audio_runtime_ready);
+    offset = x86_64_syscall_append_char(buffer, size, offset, '\n');
+
+    x86_64_syscall_terminate_snapshot(buffer, size, offset);
+    return offset;
+}
+
 static inline u32 x86_64_syscall_image_range_fits(u64 offset, u64 size, u64 image_size)
 {
     return ((offset <= image_size) && (size <= (image_size - offset))) ? 1U : 0U;
@@ -503,6 +636,10 @@ static inline void x86_64_syscall_dispatch_init(struct x86_64_syscall_dispatch_s
     state->input_events_empty_ok = 0U;
     state->input_events_fault_ok = 0U;
     state->input_event_cursor = x86_64_input_events_latest_sequence();
+    state->audio_status_ok = 0U;
+    state->audio_status_fault_ok = 0U;
+    state->device_status_ok = 0U;
+    state->device_status_fault_ok = 0U;
     state->exec_fault_ok = 0U;
     state->exec_path_found = 0U;
     state->exec_type_ok = 0U;
@@ -876,6 +1013,24 @@ static inline u64 x86_64_syscall_dispatch(struct x86_64_syscall_dispatch_state *
         state->file_count = x86_64_vfs_file_count();
         return state->last_result;
 
+    case X86_64_SYSCALL_SERVICE_AUDIO_STATUS:
+        if (x86_64_syscall_user_range_ok(arg0, arg1) == 0U) {
+            state->last_result = X86_64_SYSCALL_RET_EFAULT;
+            return state->last_result;
+        }
+        state->last_result = x86_64_syscall_format_audio_status((char *)arg0, arg1);
+        state->audio_status_ok = (state->last_result != 0ULL) ? 1U : 0U;
+        return state->last_result;
+
+    case X86_64_SYSCALL_SERVICE_DEVICE_STATUS:
+        if (x86_64_syscall_user_range_ok(arg0, arg1) == 0U) {
+            state->last_result = X86_64_SYSCALL_RET_EFAULT;
+            return state->last_result;
+        }
+        state->last_result = x86_64_syscall_format_device_status((char *)arg0, arg1);
+        state->device_status_ok = (state->last_result != 0ULL) ? 1U : 0U;
+        return state->last_result;
+
     default:
         state->last_result = X86_64_SYSCALL_RET_ENOSYS;
         return state->last_result;
@@ -1027,6 +1182,30 @@ static inline void x86_64_syscall_dispatch_run_smoke(struct x86_64_syscall_dispa
     state->input_events_fault_ok =
         (input_events_fault == X86_64_SYSCALL_RET_EFAULT) ? 1U : 0U;
 
+    u64 audio_status = x86_64_syscall_dispatch(state, X86_64_SYSCALL_SERVICE_AUDIO_STATUS,
+                                               state->sample_user_buffer, 512ULL, 0ULL,
+                                               0ULL, 0ULL, 0ULL);
+    state->audio_status_ok = (audio_status != 0ULL) ? 1U : 0U;
+
+    u64 audio_status_fault =
+        x86_64_syscall_dispatch(state, X86_64_SYSCALL_SERVICE_AUDIO_STATUS,
+                                state->sample_kernel_pointer, 512ULL, 0ULL,
+                                0ULL, 0ULL, 0ULL);
+    state->audio_status_fault_ok =
+        (audio_status_fault == X86_64_SYSCALL_RET_EFAULT) ? 1U : 0U;
+
+    u64 device_status = x86_64_syscall_dispatch(state, X86_64_SYSCALL_SERVICE_DEVICE_STATUS,
+                                                state->sample_user_buffer, 512ULL, 0ULL,
+                                                0ULL, 0ULL, 0ULL);
+    state->device_status_ok = (device_status != 0ULL) ? 1U : 0U;
+
+    u64 device_status_fault =
+        x86_64_syscall_dispatch(state, X86_64_SYSCALL_SERVICE_DEVICE_STATUS,
+                                state->sample_kernel_pointer, 512ULL, 0ULL,
+                                0ULL, 0ULL, 0ULL);
+    state->device_status_fault_ok =
+        (device_status_fault == X86_64_SYSCALL_RET_EFAULT) ? 1U : 0U;
+
     u64 exec_fault = x86_64_syscall_dispatch(state, X86_64_SYSCALL_SERVICE_EXEC,
                                              state->sample_kernel_pointer, 0ULL, 0ULL,
                                              0ULL, 0ULL, 0ULL);
@@ -1067,10 +1246,14 @@ static inline void x86_64_syscall_dispatch_run_smoke(struct x86_64_syscall_dispa
          (state->input_events_ok != 0U) &&
          (state->input_events_empty_ok != 0U) &&
          (state->input_events_fault_ok != 0U) &&
+         (state->audio_status_ok != 0U) &&
+         (state->audio_status_fault_ok != 0U) &&
+         (state->device_status_ok != 0U) &&
+         (state->device_status_fault_ok != 0U) &&
          (state->exec_fault_ok != 0U) &&
          (state->unknown_rejected != 0U) &&
          (state->exit_ok != 0U) &&
-         (state->dispatch_calls == 23U)) ? 1U : 0U;
+         (state->dispatch_calls == 27U)) ? 1U : 0U;
 }
 
 static inline void x86_64_syscall_dispatch_report(const struct x86_64_syscall_dispatch_state *state)
@@ -1111,6 +1294,10 @@ static inline void x86_64_syscall_dispatch_report(const struct x86_64_syscall_di
     x86_64_serial_write_u32("Syscall input events ok: ", state->input_events_ok);
     x86_64_serial_write_u32("Syscall input events empty ok: ", state->input_events_empty_ok);
     x86_64_serial_write_u32("Syscall input events fault ok: ", state->input_events_fault_ok);
+    x86_64_serial_write_u32("Syscall audio status ok: ", state->audio_status_ok);
+    x86_64_serial_write_u32("Syscall audio status fault ok: ", state->audio_status_fault_ok);
+    x86_64_serial_write_u32("Syscall device status ok: ", state->device_status_ok);
+    x86_64_serial_write_u32("Syscall device status fault ok: ", state->device_status_fault_ok);
     x86_64_serial_write_u32("Syscall exec fault ok: ", state->exec_fault_ok);
     x86_64_serial_write_u32("Syscall exec path found: ", state->exec_path_found);
     x86_64_serial_write_u32("Syscall exec type ok: ", state->exec_type_ok);
