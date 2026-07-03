@@ -75,10 +75,20 @@
 #define X86_64_HDA_STREAM_TAG 1U
 #define X86_64_HDA_OUTPUT_BUFFER_BYTES 4096U
 #define X86_64_HDA_OUTPUT_FORMAT_48K_16_STEREO 0x0011U
+#define X86_64_HDA_OUTPUT_TEST_TONE_PERIOD 64U
+#define X86_64_HDA_OUTPUT_TEST_TONE_HIGH 0x1800U
+#define X86_64_HDA_OUTPUT_TEST_TONE_LOW 0xE800U
+#define X86_64_HDA_OUTPUT_LPIB_SAMPLE_SPINS 1000000U
 #define X86_64_HDA_BDL_IOC 0x00000001U
 #define X86_64_HDA_RING_SIZE_256 0x02U
 #define X86_64_HDA_RING_ENTRIES 256U
+#define X86_64_HDA_VERB_SET_CONVERTER_FORMAT 0x02U
 #define X86_64_HDA_VERB_GET_PARAMETER 0xF00U
+#define X86_64_HDA_VERB_SET_STREAM_CHANNEL 0x706U
+#define X86_64_HDA_VERB_SET_PIN_WIDGET_CONTROL 0x707U
+#define X86_64_HDA_VERB_SET_EAPD_BTL_ENABLE 0x70CU
+#define X86_64_HDA_PIN_CONTROL_OUTPUT_ENABLE 0x40U
+#define X86_64_HDA_EAPD_ENABLE 0x02U
 #define X86_64_HDA_PARAM_VENDOR_ID 0x00U
 #define X86_64_HDA_PARAM_REVISION_ID 0x02U
 #define X86_64_HDA_PARAM_NODE_COUNT 0x04U
@@ -188,7 +198,21 @@ struct x86_64_hda_audio_state
     u32 output_bdl_programmed;
     u32 output_buffer_programmed;
     u32 output_format_programmed;
+    u32 output_test_tone_filled;
+    u32 output_converter_stream_set;
+    u32 output_converter_format_set;
+    u32 output_pin_output_enabled;
+    u32 output_eapd_enabled;
+    u32 output_codec_programming_ready;
+    u32 output_stream_started;
+    u32 output_stream_run_latched;
+    u32 output_stream_lpib;
+    u32 output_stream_lpib_sampled;
+    u32 output_stream_lpib_before;
+    u32 output_stream_lpib_after;
+    u32 output_stream_lpib_advanced;
     u32 output_stream_ready;
+    u32 output_runtime_ready;
     u32 codec_topology_ready;
     u32 driver_foundation_ready;
 };
@@ -669,6 +693,52 @@ static u32 audio_issue_immediate_codec_verb(u32 codec, u32 node, u32 verb, u32 p
     return 0U;
 }
 
+static u32 audio_issue_immediate_codec_verb16(u32 codec, u32 node, u32 verb, u32 payload, u32 *response)
+{
+    u64 mmio = audio_state.mmio_virtual_address;
+    u32 command;
+
+    if ((mmio == 0ULL) || (response == (u32 *)0)) {
+        return 0U;
+    }
+
+    for (u32 i = 0U; i < X86_64_HDA_SPIN_LIMIT; ++i) {
+        if ((mmio_read16(mmio, X86_64_HDA_REG_ICIS) & X86_64_HDA_ICIS_BUSY) == 0U) {
+            break;
+        }
+        if (i + 1U == X86_64_HDA_SPIN_LIMIT) {
+            audio_state.codec_immediate_last_status = mmio_read16(mmio, X86_64_HDA_REG_ICIS);
+            return 0U;
+        }
+    }
+
+    mmio_write16(mmio, X86_64_HDA_REG_ICIS, X86_64_HDA_ICIS_RESPONSE_VALID);
+
+    command = ((codec & 0x0FU) << 28U) |
+              ((node & 0xFFU) << 20U) |
+              ((verb & 0x0FU) << 16U) |
+              (payload & 0xFFFFU);
+
+    mmio_write32(mmio, X86_64_HDA_REG_ICOI, command);
+    mmio_write16(mmio, X86_64_HDA_REG_ICIS, X86_64_HDA_ICIS_BUSY);
+    audio_state.codec_immediate_commands_issued++;
+
+    for (u32 i = 0U; i < X86_64_HDA_SPIN_LIMIT; ++i) {
+        u32 status = mmio_read16(mmio, X86_64_HDA_REG_ICIS);
+        audio_state.codec_immediate_last_status = status;
+        if (((status & X86_64_HDA_ICIS_BUSY) == 0U) &&
+            ((status & X86_64_HDA_ICIS_RESPONSE_VALID) != 0U)) {
+            *response = mmio_read32(mmio, X86_64_HDA_REG_ICII);
+            mmio_write16(mmio, X86_64_HDA_REG_ICIS, X86_64_HDA_ICIS_RESPONSE_VALID);
+            audio_state.codec_immediate_responses_observed++;
+            audio_state.codec_response_observed = 1U;
+            return 1U;
+        }
+    }
+
+    return 0U;
+}
+
 static u32 audio_issue_codec_verb(u32 codec, u32 node, u32 verb, u32 payload, u32 *response)
 {
     volatile u32 *corb = (volatile u32 *)audio_state.corb_virtual_address;
@@ -979,6 +1049,122 @@ static void audio_program_output_stream(void)
          (audio_state.output_format_programmed != 0U)) ? 1U : 0U;
 }
 
+static void audio_fill_output_test_tone(void)
+{
+    volatile u16 *samples = (volatile u16 *)audio_state.output_buffer_virtual_address;
+    u32 sample_count = audio_state.output_buffer_bytes / 2U;
+
+    if ((audio_state.output_buffer_virtual_address == 0ULL) ||
+        (audio_state.output_buffer_bytes == 0U)) {
+        return;
+    }
+
+    for (u32 i = 0U; i + 1U < sample_count; i += 2U) {
+        u16 sample = (((i / 2U) % X86_64_HDA_OUTPUT_TEST_TONE_PERIOD) <
+                      (X86_64_HDA_OUTPUT_TEST_TONE_PERIOD / 2U)) ?
+            X86_64_HDA_OUTPUT_TEST_TONE_HIGH :
+            X86_64_HDA_OUTPUT_TEST_TONE_LOW;
+
+        samples[i] = sample;
+        samples[i + 1U] = sample;
+    }
+
+    __asm__ volatile ("" ::: "memory");
+    audio_state.output_test_tone_filled = 1U;
+}
+
+static void audio_program_codec_output_path(void)
+{
+    u32 response = 0U;
+    u32 stream_channel_payload;
+
+    if ((audio_state.output_stream_ready == 0U) ||
+        (audio_state.codec_output_widget_found == 0U) ||
+        (audio_state.codec_pin_widget_found == 0U)) {
+        return;
+    }
+
+    stream_channel_payload = (audio_state.output_stream_tag & 0x0FU) << 4U;
+
+    audio_state.output_converter_stream_set =
+        audio_issue_codec_verb(audio_state.codec_address,
+                               audio_state.codec_output_widget_node,
+                               X86_64_HDA_VERB_SET_STREAM_CHANNEL,
+                               stream_channel_payload,
+                               &response);
+
+    audio_state.output_converter_format_set =
+        audio_issue_immediate_codec_verb16(audio_state.codec_address,
+                                           audio_state.codec_output_widget_node,
+                                           X86_64_HDA_VERB_SET_CONVERTER_FORMAT,
+                                           X86_64_HDA_OUTPUT_FORMAT_48K_16_STEREO,
+                                           &response);
+
+    audio_state.output_pin_output_enabled =
+        audio_issue_codec_verb(audio_state.codec_address,
+                               audio_state.codec_pin_widget_node,
+                               X86_64_HDA_VERB_SET_PIN_WIDGET_CONTROL,
+                               X86_64_HDA_PIN_CONTROL_OUTPUT_ENABLE,
+                               &response);
+
+    audio_state.output_eapd_enabled =
+        audio_issue_codec_verb(audio_state.codec_address,
+                               audio_state.codec_pin_widget_node,
+                               X86_64_HDA_VERB_SET_EAPD_BTL_ENABLE,
+                               X86_64_HDA_EAPD_ENABLE,
+                               &response);
+
+    audio_state.output_codec_programming_ready =
+        ((audio_state.output_converter_stream_set != 0U) &&
+         (audio_state.output_converter_format_set != 0U) &&
+         (audio_state.output_pin_output_enabled != 0U)) ? 1U : 0U;
+}
+
+static void audio_start_output_stream(void)
+{
+    u64 mmio = audio_state.mmio_virtual_address;
+    u32 stream_base = audio_state.output_stream_base;
+    u32 stream_control;
+    u32 lpib_before;
+    u32 lpib_after;
+
+    if ((audio_state.output_codec_programming_ready == 0U) ||
+        (audio_state.output_test_tone_filled == 0U) ||
+        (stream_base == 0U)) {
+        return;
+    }
+
+    lpib_before = mmio_read32(mmio, stream_base + X86_64_HDA_STREAM_LPIB);
+    audio_state.output_stream_lpib_before = lpib_before;
+
+    stream_control = ((audio_state.output_stream_tag & 0x0FU) << X86_64_HDA_STREAM_TAG_SHIFT) |
+                     X86_64_HDA_STREAM_CTL_RUN;
+    mmio_write32(mmio, stream_base + X86_64_HDA_STREAM_CTL, stream_control);
+
+    audio_state.output_stream_started = 1U;
+
+    lpib_after = lpib_before;
+    for (u32 i = 0U; i < X86_64_HDA_OUTPUT_LPIB_SAMPLE_SPINS; ++i) {
+        lpib_after = mmio_read32(mmio, stream_base + X86_64_HDA_STREAM_LPIB);
+        if (lpib_after != lpib_before) {
+            break;
+        }
+    }
+
+    audio_state.output_stream_run_latched =
+        ((mmio_read8(mmio, stream_base + X86_64_HDA_STREAM_CTL) &
+          X86_64_HDA_STREAM_CTL_RUN) != 0U) ? 1U : 0U;
+    audio_state.output_stream_lpib_after = lpib_after;
+    audio_state.output_stream_lpib = lpib_after;
+    audio_state.output_stream_lpib_sampled = 1U;
+    audio_state.output_stream_lpib_advanced =
+        (lpib_after != lpib_before) ? 1U : 0U;
+    audio_state.output_runtime_ready =
+        ((audio_state.output_stream_started != 0U) &&
+         (audio_state.output_stream_run_latched != 0U) &&
+         (audio_state.output_stream_lpib_sampled != 0U)) ? 1U : 0U;
+}
+
 static void audio_initialize_hda_command_engine(void)
 {
     audio_reset_controller();
@@ -987,6 +1173,9 @@ static void audio_initialize_hda_command_engine(void)
     audio_enumerate_codec_topology();
     audio_enumerate_output_widgets();
     audio_program_output_stream();
+    audio_fill_output_test_tone();
+    audio_program_codec_output_path();
+    audio_start_output_stream();
     audio_state.driver_foundation_ready =
         ((audio_state.controller_found != 0U) &&
          (audio_state.mmio_bar_ready != 0U) &&
@@ -1001,7 +1190,9 @@ static void audio_initialize_hda_command_engine(void)
          (audio_state.codec_probe_command_issued != 0U) &&
          (audio_state.codec_topology_ready != 0U) &&
          (audio_state.codec_output_path_ready != 0U) &&
-         (audio_state.output_stream_ready != 0U)) ? 1U : 0U;
+         (audio_state.output_stream_ready != 0U) &&
+         (audio_state.output_test_tone_filled != 0U) &&
+         (audio_state.output_codec_programming_ready != 0U)) ? 1U : 0U;
 }
 
 static void audio_apply_mapping_and_report(const struct x86_64_paging_builder_state *builder)
@@ -1114,7 +1305,21 @@ static void audio_apply_mapping_and_report(const struct x86_64_paging_builder_st
     x86_64_serial_write_u32("Audio HDA output BDL programmed: ", audio_state.output_bdl_programmed);
     x86_64_serial_write_u32("Audio HDA output buffer programmed: ", audio_state.output_buffer_programmed);
     x86_64_serial_write_u32("Audio HDA output format programmed: ", audio_state.output_format_programmed);
+    x86_64_serial_write_u32("Audio HDA output test tone filled: ", audio_state.output_test_tone_filled);
+    x86_64_serial_write_u32("Audio HDA output converter stream set: ", audio_state.output_converter_stream_set);
+    x86_64_serial_write_u32("Audio HDA output converter format set: ", audio_state.output_converter_format_set);
+    x86_64_serial_write_u32("Audio HDA output pin enabled: ", audio_state.output_pin_output_enabled);
+    x86_64_serial_write_u32("Audio HDA output EAPD enabled: ", audio_state.output_eapd_enabled);
+    x86_64_serial_write_u32("Audio HDA output codec programming ready: ", audio_state.output_codec_programming_ready);
+    x86_64_serial_write_u32("Audio HDA output stream started: ", audio_state.output_stream_started);
+    x86_64_serial_write_u32("Audio HDA output stream RUN latched: ", audio_state.output_stream_run_latched);
+    x86_64_serial_write_u32("Audio HDA output stream LPIB: ", audio_state.output_stream_lpib);
+    x86_64_serial_write_u32("Audio HDA output stream LPIB sampled: ", audio_state.output_stream_lpib_sampled);
+    x86_64_serial_write_u32("Audio HDA output stream LPIB before: ", audio_state.output_stream_lpib_before);
+    x86_64_serial_write_u32("Audio HDA output stream LPIB after: ", audio_state.output_stream_lpib_after);
+    x86_64_serial_write_u32("Audio HDA output stream LPIB advanced: ", audio_state.output_stream_lpib_advanced);
     x86_64_serial_write_u32("Audio HDA output stream ready: ", audio_state.output_stream_ready);
+    x86_64_serial_write_u32("Audio HDA output runtime ready: ", audio_state.output_runtime_ready);
     x86_64_serial_write_u32("Audio HDA codec topology ready: ", audio_state.codec_topology_ready);
     x86_64_serial_write_u32("Audio driver foundation ready: ", audio_state.driver_foundation_ready);
 }
