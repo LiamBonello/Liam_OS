@@ -114,9 +114,13 @@ static const char x86_64_vfs_file_version[] =
     "Liam_OS Core x86_64 0.8.69-dev\n";
 
 static const char x86_64_vfs_file_desktop_config[] =
+    "desktop.boot=/bin/init\n"
     "desktop.session=/bin/sessiond\n"
     "desktop.compositor=/bin/windowd-service\n"
-    "desktop.login=placeholder-no-auth\n";
+    "desktop.device-manager=/bin/device-manager\n"
+    "desktop.audio=/bin/audiod\n"
+    "desktop.shell-fallback=/bin/init\n"
+    "desktop.login=deferred\n";
 
 static const char x86_64_vfs_file_storage_config[] =
     "storage.ramfs=enabled\n"
