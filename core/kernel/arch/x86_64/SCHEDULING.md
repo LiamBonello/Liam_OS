@@ -14,6 +14,7 @@ The x86_64 branch has the core pieces needed for scheduling work:
 - `/bin/windowd-service` is a long-lived service-shaped process
 - timer ticks and `sleep-ticks` exist and are smoke-tested
 - `yield`, `sleep-ticks`, and `window-present` now pass through user-mode scheduler checkpoint accounting
+- process table entries now reserve saved user context, parent PID, scheduling class, block reason, wake tick, and scheduler counters
 
 The main limitation is that `spawn` currently creates ready user processes but does not provide true concurrent service execution while the foreground session keeps running.
 
@@ -90,6 +91,22 @@ Required process state additions:
 - parent PID
 - service/background flag
 - scheduling quantum counters
+
+Implemented pieces:
+
+- `struct x86_64_process_saved_context` reserves RIP, RSP, RFLAGS, CR3, and general-purpose register storage.
+- `struct x86_64_process` now tracks parent PID, scheduling class, block reason, wake tick, scheduler counters, and saved context.
+- `struct x86_64_user_schedule_state` now exposes saved-context metadata for scheduler diagnostics.
+- `struct x86_64_process_smoke_state` now has fields for process class counts, blocked/sleeping counts, saved-context status, and scheduled saved state.
+
+Next `process.c` implementation step:
+
+- initialize foreground/service/background class fields when processes are created
+- set `parent_pid` for spawned children
+- add saved-context helper functions that copy syscall-frame RIP/RSP/RFLAGS/registers into the process table
+- extend `x86_64_process_snapshot` to print class, parent PID, block reason, yields, runs, and saved-context validity
+- extend `x86_64_process_prepare_next_user` to prefer saved context when present and fall back to initial entry/RSP only for never-run processes
+- update process smoke diagnostics to prove saved context can be written and read before actual process resumption is enabled
 
 Required state transitions:
 
