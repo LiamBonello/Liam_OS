@@ -11,34 +11,47 @@ This file defines the stable kernel/userland contracts that must stay boring bef
 
 ## Process Contract
 
-- `/bin/init` is PID 1 and owns interactive shell behavior.
+- `/bin/init` is PID 1 and owns interactive shell behavior until the service manager takes over that responsibility.
 - User processes are spawned through the x86_64 exec/spawn syscall path.
 - Child process completion is observed through `wait`.
-- `ps` must report enough state to validate core services.
-- Background service spawning currently creates ready user processes; true background user scheduling is the next kernel milestone.
+- `ps` must report enough state to validate foreground processes, service-shaped processes, child exits, and scheduler counters.
+- `spawn` creates a child process without replacing the current foreground process.
+- `exec` replaces the current foreground user image once the target executable has been loaded.
+- `yield` is the stable cooperative scheduler checkpoint until timer-driven preemption lands.
+- `sleep-ticks` is also a scheduler checkpoint after the requested delay.
+- Long-lived background services must not be considered complete until saved user context exists.
+- The scheduler milestone sequence is tracked in `core/kernel/arch/x86_64/SCHEDULING.md`.
 
 ## Service Startup Contract
 
 - Core services must be started once by init/session code, not opportunistically on every shell input.
 - Service startup must report success or failure through serial-visible status text until a richer service manager exists.
 - Service names should describe the subsystem they own, not test/demo behavior.
+- Services may be short-lived readiness probes before saved user context exists.
+- Long-lived services must call `yield` in their loop and must be covered by smoke markers once the scheduler can resume yielded user contexts.
 
 Current core services:
 
 - `/bin/windowd-service`: keeps the window service reachable while the desktop session is still being split out.
 - `/bin/sessiond`: persistent desktop session entry point for status reporting, window presentation, input polling, and timer-paced frame execution.
+- `/bin/inputd`: input readiness probe for keyboard/event service coverage.
+- `/bin/storaged`: storage readiness probe for VFS, RAM-backed session storage, and LiamFS coverage.
+- `/bin/audiod`: audio readiness probe for HDA/runtime coverage.
+- `/bin/device-manager`: device readiness probe for storage, network, input, graphics, and audio status.
 
 ## Framebuffer And Window Contract
 
 - The framebuffer must expose width, height, pitch, bpp, RGB format, and mapped virtual address diagnostics.
 - Window presentation must go through `x86_64_desktop_services_present_system_window`.
 - The window present syscall returns `1` only after the system window has actually been drawn.
+- `/bin/sessiond` is responsible for presenting the system window on a timer-paced cadence.
 
 ## Input Contract
 
 - Keyboard readiness is reported through input status.
 - Input events are read through the input-events syscall with bounded event counts.
 - Empty event queues are valid and must not fail desktop readiness checks.
+- Input services may poll cooperatively until blocking input wait and saved user context exist.
 
 ## Timer Contract
 
@@ -46,6 +59,7 @@ Current core services:
 - `sleep-ticks` must return after at least the requested number of ticks.
 - Desktop scheduler readiness for this phase is based on nonzero observed ticks.
 - Desktop/session code should use ticks for pacing instead of busy drawing loops.
+- Timer-driven preemption is not complete until the timer interrupt can save the current user context and return to a selected runnable process.
 
 ## Storage Contract
 
@@ -73,6 +87,7 @@ LiamFS is not POSIX and should not be described as POSIX-compatible. It is the c
 - remaining alive as the desktop session process
 - polling input events in bounded batches
 - presenting frames at a timer-paced cadence
+- calling `yield` once per frame so cooperative scheduler checkpoints are observable
 
 ## Desktop Application Contract
 
@@ -88,4 +103,6 @@ Current Phase 2 applications:
 
 Each Phase 2 application must remain covered by `make check`. The smoke test launches every app, waits for clean exit, and requires its app-specific `: ready` marker before the desktop session is started.
 
-The next desktop milestone is true background user scheduling so services spawned by `/bin/sessiond` run independently while the session remains foreground.
+## Next Completion Bar
+
+The next desktop milestone is saved user context plus runnable background services. It is complete only when `/bin/sessiond` remains foreground while at least one service process yields and later resumes without losing PID, CR3, stack, or readiness state.
