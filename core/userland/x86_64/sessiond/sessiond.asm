@@ -116,6 +116,12 @@ _start:
     mov edx, ready_text_len
     syscall
 
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
+    lea rsi, [rel frame_checkpoint_text]
+    mov edx, frame_checkpoint_text_len
+    syscall
+
 .session_loop:
     mov eax, LIAM_SYSCALL_INPUT_STATUS
     lea rdi, [rsp + LIAM_STATUS_BUFFER_OFFSET]
@@ -175,3 +181,6 @@ ready_text_len equ $ - ready_text
 desktop_ready_text:
     db "boot-pipeline: desktop ready", 10
 desktop_ready_text_len equ $ - desktop_ready_text
+frame_checkpoint_text:
+    db "sessiond: frame checkpoint", 10
+frame_checkpoint_text_len equ $ - frame_checkpoint_text
