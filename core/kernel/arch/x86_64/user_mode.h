@@ -40,6 +40,16 @@ struct x86_64_user_mode_state {
     u32 last_child_reap_ok;
     u32 last_child_pid;
     u32 last_child_exit_code;
+    u32 scheduler_checkpoint_count;
+    u32 scheduler_yield_checkpoints;
+    u32 scheduler_sleep_checkpoints;
+    u32 scheduler_window_checkpoints;
+    u32 scheduler_runnable_child_seen;
+    u32 scheduler_last_candidate_pid;
+    u32 scheduler_last_candidate_state;
+    u32 scheduler_last_candidate_mode;
+    u32 scheduler_last_transition_ready;
+    u32 scheduler_checkpoint_ok;
     u64 entry_rip;
     u64 entry_rsp;
     u64 last_syscall;
