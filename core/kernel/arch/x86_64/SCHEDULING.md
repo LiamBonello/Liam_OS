@@ -13,6 +13,7 @@ The x86_64 branch has the core pieces needed for scheduling work:
 - `/bin/sessiond` owns the desktop session loop
 - `/bin/windowd-service` is a long-lived service-shaped process
 - timer ticks and `sleep-ticks` exist and are smoke-tested
+- `yield`, `sleep-ticks`, and `window-present` now pass through user-mode scheduler checkpoint accounting
 
 The main limitation is that `spawn` currently creates ready user processes but does not provide true concurrent service execution while the foreground session keeps running.
 
@@ -25,14 +26,26 @@ Required behavior:
 - `spawn` keeps returning a child PID without replacing the foreground process.
 - `yield` becomes the stable place where a foreground user process voluntarily gives the kernel a chance to schedule background work.
 - `sleep-ticks` also behaves as a scheduler checkpoint after the requested tick delay.
+- `window-present` is counted as a scheduler-adjacent checkpoint because the desktop session presents one frame per loop.
 - `ps` exposes ready/running/exited service processes clearly enough for smoke tests.
 - `/bin/sessiond` must call `yield` once per frame after input polling and window presentation.
 - `/bin/windowd-service` must remain service-shaped and must not exit after initial readiness.
+
+Implemented pieces:
+
+- `/bin/sessiond` emits `sessiond: frame checkpoint` before entering the paced desktop loop.
+- `struct x86_64_user_mode_state` records scheduler checkpoint counters and last runnable candidate metadata.
+- `x86_64_user_mode_syscall_entry` calls `x86_64_process_prepare_next_user` at cooperative checkpoint syscalls.
+- The first checkpoint emits `x86_64 cooperative scheduler checkpoint online` plus scheduler diagnostics to serial output.
 
 Acceptance markers:
 
 - `sessiond: ready`
 - `sessiond: frame checkpoint`
+- `x86_64 cooperative scheduler checkpoint online`
+- `User mode scheduler checkpoints: `
+- `User mode scheduler runnable child: `
+- `User mode scheduler checkpoint ok: `
 - `windowd-service ready`
 - `PID STATE MODE NAME`
 - `/bin/windowd-service`
