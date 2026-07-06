@@ -316,6 +316,10 @@ static const char *process_state_name(u32 state)
         return "exited";
     case X86_64_PROCESS_FAILED:
         return "failed";
+    case X86_64_PROCESS_SLEEPING:
+        return "sleeping";
+    case X86_64_PROCESS_BLOCKED:
+        return "blocked";
     default:
         return "unused";
     }
