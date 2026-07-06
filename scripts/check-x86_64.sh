@@ -525,6 +525,7 @@ require_marker "sessiond: desktop compositor/window service started"
 require_marker "sessiond: system window presented"
 require_marker "boot-pipeline: desktop ready"
 require_marker "sessiond: ready"
+require_marker "sessiond: frame checkpoint"
 
 printf '%s\n' 'x86_64 smoke test passed'
 printf 'x86_64 smoke log: %s\n' "$LOG"
