@@ -526,6 +526,10 @@ require_marker "sessiond: system window presented"
 require_marker "boot-pipeline: desktop ready"
 require_marker "sessiond: ready"
 require_marker "sessiond: frame checkpoint"
+require_marker "x86_64 cooperative scheduler checkpoint online"
+require_marker "User mode scheduler checkpoints: "
+require_marker "User mode scheduler runnable child: "
+require_marker "User mode scheduler checkpoint ok: "
 
 printf '%s\n' 'x86_64 smoke test passed'
 printf 'x86_64 smoke log: %s\n' "$LOG"
