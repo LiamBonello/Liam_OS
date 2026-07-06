@@ -10,6 +10,8 @@ u64 x86_64_user_mode_kernel_cr3;
 
 static struct x86_64_user_mode_state *active_state;
 static struct x86_64_syscall_dispatch_state active_dispatcher;
+static struct x86_64_user_schedule_state active_schedule_state;
+static u32 scheduler_checkpoint_reported;
 static u8 active_exec_user_image_pages[X86_64_USER_IMAGE_MAX_PAGES][X86_64_USER_PAGE_BYTES]
     __attribute__((aligned(4096)));
 
@@ -58,6 +60,52 @@ static void halt_after_shell_exit(void)
 {
     for (;;) {
         __asm__ volatile ("hlt");
+    }
+}
+
+static u32 syscall_is_scheduler_checkpoint(u64 syscall_number)
+{
+    return ((syscall_number == X86_64_SYSCALL_SERVICE_YIELD) ||
+            (syscall_number == X86_64_SYSCALL_SERVICE_SLEEP_TICKS) ||
+            (syscall_number == X86_64_SYSCALL_SERVICE_WINDOW_PRESENT)) ? 1U : 0U;
+}
+
+static void record_scheduler_checkpoint(struct x86_64_user_mode_state *state, u64 syscall_number)
+{
+    if (state == (struct x86_64_user_mode_state *)0 ||
+        syscall_is_scheduler_checkpoint(syscall_number) == 0U) {
+        return;
+    }
+
+    state->scheduler_checkpoint_count += 1U;
+    if (syscall_number == X86_64_SYSCALL_SERVICE_YIELD) {
+        state->scheduler_yield_checkpoints += 1U;
+    } else if (syscall_number == X86_64_SYSCALL_SERVICE_SLEEP_TICKS) {
+        state->scheduler_sleep_checkpoints += 1U;
+    } else if (syscall_number == X86_64_SYSCALL_SERVICE_WINDOW_PRESENT) {
+        state->scheduler_window_checkpoints += 1U;
+    }
+
+    if (x86_64_process_prepare_next_user(&active_schedule_state) != 0U) {
+        state->scheduler_runnable_child_seen = 1U;
+        state->scheduler_last_candidate_pid = active_schedule_state.selected_pid;
+        state->scheduler_last_candidate_state = active_schedule_state.selected_state;
+        state->scheduler_last_candidate_mode = active_schedule_state.selected_mode;
+        state->scheduler_last_transition_ready = active_schedule_state.transition_ready;
+        state->scheduler_checkpoint_ok =
+            ((active_schedule_state.scheduler_ok != 0U) &&
+             (active_schedule_state.cr3_valid != 0U) &&
+             (active_schedule_state.stack_valid != 0U) &&
+             (active_schedule_state.entry_valid != 0U)) ? 1U : 0U;
+    }
+
+    if (scheduler_checkpoint_reported == 0U) {
+        scheduler_checkpoint_reported = 1U;
+        x86_64_serial_write_line("x86_64 cooperative scheduler checkpoint online");
+        x86_64_serial_write_u32("User mode scheduler checkpoints: ", state->scheduler_checkpoint_count);
+        x86_64_serial_write_u32("User mode scheduler runnable child: ", state->scheduler_runnable_child_seen);
+        x86_64_serial_write_u32("User mode scheduler candidate pid: ", state->scheduler_last_candidate_pid);
+        x86_64_serial_write_u32("User mode scheduler checkpoint ok: ", state->scheduler_checkpoint_ok);
     }
 }
 
@@ -170,6 +218,8 @@ u64 x86_64_user_mode_syscall_entry(struct x86_64_syscall_frame *frame)
         break;
     }
 
+    record_scheduler_checkpoint(state, frame->number);
+
     state->live_dispatcher_ok =
         ((active_dispatcher.initialized != 0U) &&
          (active_dispatcher.service_count == X86_64_SYSCALL_SERVICE_COUNT) &&
@@ -192,6 +242,7 @@ void x86_64_user_mode_start_init(struct x86_64_user_mode_state *state,
     state->entry_rsp = X86_64_USER_STACK_TOP - 16ULL;
     state->user_entry_ready = is_user_entry_ready(paging_builder);
     state->user_stack_ready = is_user_stack_ready(paging_builder);
+    scheduler_checkpoint_reported = 0U;
 
     if (state->user_entry_ready == 0U || state->user_stack_ready == 0U) {
         return;
@@ -266,6 +317,16 @@ void x86_64_user_mode_report(const struct x86_64_user_mode_state *state)
     x86_64_serial_write_u32("User mode last child reap ok: ", state->last_child_reap_ok);
     x86_64_serial_write_u32("User mode last child pid: ", state->last_child_pid);
     x86_64_serial_write_u32("User mode last child exit code: ", state->last_child_exit_code);
+    x86_64_serial_write_u32("User mode scheduler checkpoints: ", state->scheduler_checkpoint_count);
+    x86_64_serial_write_u32("User mode scheduler yield checkpoints: ", state->scheduler_yield_checkpoints);
+    x86_64_serial_write_u32("User mode scheduler sleep checkpoints: ", state->scheduler_sleep_checkpoints);
+    x86_64_serial_write_u32("User mode scheduler window checkpoints: ", state->scheduler_window_checkpoints);
+    x86_64_serial_write_u32("User mode scheduler runnable child: ", state->scheduler_runnable_child_seen);
+    x86_64_serial_write_u32("User mode scheduler candidate pid: ", state->scheduler_last_candidate_pid);
+    x86_64_serial_write_u32("User mode scheduler candidate state: ", state->scheduler_last_candidate_state);
+    x86_64_serial_write_u32("User mode scheduler candidate mode: ", state->scheduler_last_candidate_mode);
+    x86_64_serial_write_u32("User mode scheduler transition ready: ", state->scheduler_last_transition_ready);
+    x86_64_serial_write_u32("User mode scheduler checkpoint ok: ", state->scheduler_checkpoint_ok);
     x86_64_serial_write_hex64("User mode entry RIP: 0x", state->entry_rip);
     x86_64_serial_write_hex64("User mode entry RSP: 0x", state->entry_rsp);
     x86_64_serial_write_hex64("User mode last syscall: 0x", state->last_syscall);
