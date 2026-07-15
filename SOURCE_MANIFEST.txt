@@ -32,6 +32,8 @@
 ./core/kernel/arch/i386/tss.h
 ./core/kernel/arch/x86_64/CONTRACTS.md
 ./core/kernel/arch/x86_64/SCHEDULING.md
+./core/kernel/arch/x86_64/acpi.c
+./core/kernel/arch/x86_64/acpi.h
 ./core/kernel/arch/x86_64/ahci.c
 ./core/kernel/arch/x86_64/ahci.h
 ./core/kernel/arch/x86_64/block.c
@@ -199,6 +201,8 @@
 ./scripts/check-core.sh
 ./scripts/check-production-readiness.sh
 ./scripts/check-x86_64-installed-disk.sh
+./scripts/check-x86_64-installer.sh
 ./scripts/check-x86_64-uefi.sh
 ./scripts/check-x86_64.sh
+./scripts/install-x86_64-to-disk-image.sh
 ./scripts/package-source.sh

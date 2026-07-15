@@ -814,6 +814,80 @@ static void refresh_counts(void)
     process_state.worker_b_stack_sample = worker_b_stack_sample;
 }
 
+u32 x86_64_process_save_user_context(u32 pid,
+                                      u32 syscall_checkpoint,
+                                      u64 rip,
+                                      u64 rsp,
+                                      u64 rflags,
+                                      u64 rax,
+                                      u64 rbx,
+                                      u64 rcx,
+                                      u64 rdx,
+                                      u64 rbp,
+                                      u64 rsi,
+                                      u64 rdi,
+                                      u64 r8,
+                                      u64 r9,
+                                      u64 r10,
+                                      u64 r11,
+                                      u64 r12,
+                                      u64 r13,
+                                      u64 r14,
+                                      u64 r15)
+{
+    struct x86_64_process *process = find_process_by_pid(pid);
+    if ((process == (struct x86_64_process *)0) ||
+        (process->mode != X86_64_PROCESS_MODE_USER) ||
+        ((process->state != X86_64_PROCESS_READY) &&
+         (process->state != X86_64_PROCESS_RUNNING)) ||
+        (process->user_code_page_count == 0U) ||
+        (rip < X86_64_USER_CODE_BASE) ||
+        (rip >= (X86_64_USER_CODE_BASE +
+                 ((u64)process->user_code_page_count * X86_64_USER_PAGE_BYTES))) ||
+        (rsp < process->user_stack_virtual) ||
+        (rsp >= X86_64_USER_STACK_TOP) ||
+        (is_aligned_u64(rsp, X86_64_PROCESS_USER_STACK_ALIGNMENT) == 0U) ||
+        ((rflags & 0x200ULL) == 0ULL) ||
+        (process->cr3 == 0ULL)) {
+        return 0U;
+    }
+
+    process->saved_context.valid = 1U;
+    process->saved_context.syscall_checkpoint = syscall_checkpoint;
+    process->saved_context.rip = rip;
+    process->saved_context.rsp = rsp;
+    process->saved_context.rflags = rflags;
+    process->saved_context.rax = rax;
+    process->saved_context.rbx = rbx;
+    process->saved_context.rcx = rcx;
+    process->saved_context.rdx = rdx;
+    process->saved_context.rbp = rbp;
+    process->saved_context.rsi = rsi;
+    process->saved_context.rdi = rdi;
+    process->saved_context.r8 = r8;
+    process->saved_context.r9 = r9;
+    process->saved_context.r10 = r10;
+    process->saved_context.r11 = r11;
+    process->saved_context.r12 = r12;
+    process->saved_context.r13 = r13;
+    process->saved_context.r14 = r14;
+    process->saved_context.r15 = r15;
+    process->saved_context.cr3 = process->cr3;
+    if (syscall_checkpoint != 0U) {
+        process->scheduler_yields += 1U;
+    }
+
+    refresh_counts();
+    process_state.saved_context_save_ok = 1U;
+    process_state.saved_context_ready =
+        ((process->saved_context.valid != 0U) &&
+         (process->saved_context.cr3 == process->cr3) &&
+         (process->saved_context.rip == rip) &&
+         (process->saved_context.rsp == rsp) &&
+         (process->saved_context.rflags == rflags)) ? 1U : 0U;
+    return process_state.saved_context_ready;
+}
+
 static void refresh_child_status_high_watermark(void)
 {
     process_state.completed_child_queue_depth = child_status_count;
@@ -1377,8 +1451,43 @@ void x86_64_process_run_smoke(struct x86_64_process_smoke_state *state)
                                                     1U,
                                                     0U);
     }
+    u64 smoke_saved_rip = X86_64_USER_CODE_BASE + 8ULL;
+    u64 smoke_saved_rsp = X86_64_USER_STACK_TOP - X86_64_PROCESS_USER_STACK_ALIGNMENT;
+    u64 smoke_saved_rflags = X86_64_PROCESS_USER_RFLAGS;
+    u32 saved_context_ok = 0U;
+    if (user_pid != X86_64_PROCESS_INVALID_PID) {
+        saved_context_ok = x86_64_process_save_user_context(user_pid,
+                                                            1U,
+                                                            smoke_saved_rip,
+                                                            smoke_saved_rsp,
+                                                            smoke_saved_rflags,
+                                                            0ULL,
+                                                            0xB0B0ULL,
+                                                            smoke_saved_rip,
+                                                            0ULL,
+                                                            0xB0B1ULL,
+                                                            0ULL,
+                                                            0ULL,
+                                                            0ULL,
+                                                            0ULL,
+                                                            0ULL,
+                                                            smoke_saved_rflags,
+                                                            0xB0B2ULL,
+                                                            0xB0B3ULL,
+                                                            0xB0B4ULL,
+                                                            0xB0B5ULL);
+    }
     (void)x86_64_process_prepare_next_user(&user_schedule_state);
     refresh_counts();
+    process_state.saved_context_resume_ok =
+        ((saved_context_ok != 0U) &&
+         (user_schedule_state.saved_context_valid != 0U) &&
+         (user_schedule_state.user_entry == smoke_saved_rip) &&
+         (user_schedule_state.user_rsp == smoke_saved_rsp) &&
+         (user_schedule_state.user_rflags == smoke_saved_rflags) &&
+         (process_state.scheduled_saved_rip == smoke_saved_rip) &&
+         (process_state.scheduled_saved_rsp == smoke_saved_rsp) &&
+         (process_state.scheduled_saved_rflags == smoke_saved_rflags)) ? 1U : 0U;
 
     x86_64_userland_foundation_init(&userland_state);
     x86_64_syscall_dispatch_run_smoke(&syscall_dispatch_state, first_pid);
@@ -1505,6 +1614,10 @@ void x86_64_process_run_smoke(struct x86_64_process_smoke_state *state)
          (process_state.user_image_copied != 0U) &&
          (process_state.user_process_ready != 0U) &&
          (process_state.user_scheduler_ready != 0U) &&
+         (process_state.saved_context_save_ok != 0U) &&
+         (process_state.saved_context_ready != 0U) &&
+         (process_state.saved_context_resume_ok != 0U) &&
+         (process_state.saved_contexts == 1U) &&
          (process_state.kernel_scheduler_selections == 3U) &&
          (process_state.user_scheduler_selections == 1U) &&
          (process_state.kernel_scheduler_cursor == 2U) &&
@@ -1552,6 +1665,10 @@ void x86_64_process_run_smoke(struct x86_64_process_smoke_state *state)
     x86_64_serial_write_u32("Process user image copied: ", process_state.user_image_copied);
     x86_64_serial_write_u32("Process user ready: ", process_state.user_process_ready);
     x86_64_serial_write_u32("Process user scheduler ready: ", process_state.user_scheduler_ready);
+    x86_64_serial_write_u32("Process saved contexts: ", process_state.saved_contexts);
+    x86_64_serial_write_u32("Process saved context save ok: ", process_state.saved_context_save_ok);
+    x86_64_serial_write_u32("Process saved context ready: ", process_state.saved_context_ready);
+    x86_64_serial_write_u32("Process saved context resume ok: ", process_state.saved_context_resume_ok);
     x86_64_serial_write_u32("Process last created pid: ", process_state.last_created_pid);
     x86_64_serial_write_u32("Process last user pid: ", process_state.last_user_pid);
     x86_64_serial_write_u32("Process last exited user pid: ", process_state.last_exited_user_pid);
@@ -1591,6 +1708,9 @@ void x86_64_process_run_smoke(struct x86_64_process_smoke_state *state)
     x86_64_serial_write_hex64("Process last user stack page: 0x", process_state.last_user_stack_page);
     x86_64_serial_write_hex64("Process scheduled user RSP: 0x", process_state.scheduled_user_rsp);
     x86_64_serial_write_hex64("Process scheduled user RFLAGS: 0x", process_state.scheduled_user_rflags);
+    x86_64_serial_write_hex64("Process scheduled saved RIP: 0x", process_state.scheduled_saved_rip);
+    x86_64_serial_write_hex64("Process scheduled saved RSP: 0x", process_state.scheduled_saved_rsp);
+    x86_64_serial_write_hex64("Process scheduled saved RFLAGS: 0x", process_state.scheduled_saved_rflags);
     x86_64_serial_write_hex64("Process worker A stack sample: 0x", process_state.worker_a_stack_sample);
     x86_64_serial_write_hex64("Process worker B stack sample: 0x", process_state.worker_b_stack_sample);
     x86_64_serial_write_u32("Process worker A count: ", process_state.worker_a_count);

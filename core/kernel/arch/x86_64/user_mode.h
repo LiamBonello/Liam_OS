@@ -50,6 +50,7 @@ struct x86_64_user_mode_state {
     u32 scheduler_last_candidate_mode;
     u32 scheduler_last_transition_ready;
     u32 scheduler_checkpoint_ok;
+    u32 scheduler_saved_context_ok;
     u64 entry_rip;
     u64 entry_rsp;
     u64 last_syscall;

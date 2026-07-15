@@ -15,7 +15,7 @@ extern x86_64_user_mode_syscall_entry
 
 %define X86_64_SYSCALL_SAVE_BYTES 48
 %define X86_64_SYSCALL_FRAME_BASE X86_64_SYSCALL_SAVE_BYTES
-%define X86_64_SYSCALL_STACK_BYTES 144
+%define X86_64_SYSCALL_STACK_BYTES 208
 
 %macro ISR_NOERR 1
 global x86_64_isr_stub_%1
@@ -200,6 +200,20 @@ x86_64_syscall_entry_stub:
     mov dword [rsp + X86_64_SYSCALL_FRAME_BASE + 80], 0
     mov dword [rsp + X86_64_SYSCALL_FRAME_BASE + 84], 0
     mov qword [rsp + X86_64_SYSCALL_FRAME_BASE + 88], 0
+    lea rax, [rsp + X86_64_SYSCALL_STACK_BYTES + 16]
+    mov [rsp + X86_64_SYSCALL_FRAME_BASE + 96], rax
+    mov rax, [rsp + 0]
+    mov [rsp + X86_64_SYSCALL_FRAME_BASE + 104], rax
+    mov rax, [rsp + 8]
+    mov [rsp + X86_64_SYSCALL_FRAME_BASE + 112], rax
+    mov rax, [rsp + 16]
+    mov [rsp + X86_64_SYSCALL_FRAME_BASE + 120], rax
+    mov rax, [rsp + 24]
+    mov [rsp + X86_64_SYSCALL_FRAME_BASE + 128], rax
+    mov rax, [rsp + 32]
+    mov [rsp + X86_64_SYSCALL_FRAME_BASE + 136], rax
+    mov rax, [rsp + 40]
+    mov [rsp + X86_64_SYSCALL_FRAME_BASE + 144], rax
 
     lea rdi, [rsp + X86_64_SYSCALL_FRAME_BASE]
     call x86_64_user_mode_syscall_entry

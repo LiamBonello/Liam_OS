@@ -40,6 +40,13 @@ struct x86_64_syscall_frame {
     u32 exit_requested;
     u32 cr3_switch_requested;
     u64 target_cr3;
+    u64 user_rsp;
+    u64 rbx;
+    u64 rbp;
+    u64 r12;
+    u64 r13;
+    u64 r14;
+    u64 r15;
 };
 
 struct x86_64_syscall_dispatch_state {

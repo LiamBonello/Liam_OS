@@ -171,6 +171,8 @@ struct x86_64_process_smoke_state {
     u32 blocked_processes;
     u32 saved_contexts;
     u32 saved_context_ready;
+    u32 saved_context_save_ok;
+    u32 saved_context_resume_ok;
     u32 reap_failures;
     u32 completed_child_records;
     u32 completed_child_waits;
@@ -254,6 +256,26 @@ u32 x86_64_process_reap_user(u32 pid);
 u32 x86_64_process_reap_exited_user_processes(void);
 u32 x86_64_process_record_child_exit(u32 parent_pid, u32 child_pid, u32 exit_code);
 u32 x86_64_process_wait_child(u32 parent_pid, u32 *child_pid_out, u32 *exit_code_out);
+u32 x86_64_process_save_user_context(u32 pid,
+                                      u32 syscall_checkpoint,
+                                      u64 rip,
+                                      u64 rsp,
+                                      u64 rflags,
+                                      u64 rax,
+                                      u64 rbx,
+                                      u64 rcx,
+                                      u64 rdx,
+                                      u64 rbp,
+                                      u64 rsi,
+                                      u64 rdi,
+                                      u64 r8,
+                                      u64 r9,
+                                      u64 r10,
+                                      u64 r11,
+                                      u64 r12,
+                                      u64 r13,
+                                      u64 r14,
+                                      u64 r15);
 u64 x86_64_process_snapshot(char *buffer, u64 size);
 u32 x86_64_process_prepare_next_user(struct x86_64_user_schedule_state *state);
 u32 x86_64_process_run_next_ready(void);

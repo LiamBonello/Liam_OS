@@ -3,6 +3,7 @@
 
 #define LIAMFS_MAGIC 0x4C46534DU
 #define LIAMFS_VERSION 1U
+#define LIAMFS_SUPERBLOCK_BACKUP_LBA 63ULL
 #define LIAMFS_SUPERBLOCK_LBA 64ULL
 #define LIAMFS_INODE_TABLE_LBA 65ULL
 #define LIAMFS_INODE_COUNT 16U
@@ -172,6 +173,33 @@ static u32 valid_superblock(const u8 *sector)
             (read_u32(sector, LIAMFS_SUPER_ROOT_INODE) == LIAMFS_ROOT_INODE) &&
             (read_u64(sector, LIAMFS_SUPER_INODE_TABLE_LBA) == LIAMFS_INODE_TABLE_LBA) &&
             (read_u64(sector, LIAMFS_SUPER_DATA_START_LBA) == LIAMFS_DATA_START_LBA)) ? 1U : 0U;
+}
+
+static void build_superblock(u8 *sector)
+{
+    clear_bytes(sector, X86_64_BLOCK_SECTOR_SIZE);
+    write_u32(sector, LIAMFS_SUPER_MAGIC, LIAMFS_MAGIC);
+    write_u32(sector, LIAMFS_SUPER_VERSION, LIAMFS_VERSION);
+    write_u32(sector, LIAMFS_SUPER_BLOCK_SIZE, X86_64_BLOCK_SECTOR_SIZE);
+    write_u32(sector, LIAMFS_SUPER_INODE_COUNT, LIAMFS_INODE_COUNT);
+    write_u32(sector, LIAMFS_SUPER_ROOT_INODE, LIAMFS_ROOT_INODE);
+    write_u64(sector, LIAMFS_SUPER_INODE_TABLE_LBA, LIAMFS_INODE_TABLE_LBA);
+    write_u64(sector, LIAMFS_SUPER_DATA_START_LBA, LIAMFS_DATA_START_LBA);
+}
+
+static u32 write_superblock_pair(void)
+{
+    build_superblock(liamfs_sector);
+    if (x86_64_block_write_sector(liamfs_device_id, LIAMFS_SUPERBLOCK_LBA, liamfs_sector) == 0U) {
+        return 0U;
+    }
+
+    if (x86_64_block_write_sector(liamfs_device_id, LIAMFS_SUPERBLOCK_BACKUP_LBA, liamfs_sector) == 0U) {
+        return 0U;
+    }
+
+    liamfs_state.backup_superblock_written = 1U;
+    return 1U;
 }
 
 static u32 next_path_segment(const char *path, u32 *offset, char *segment)
@@ -401,15 +429,7 @@ static u32 directory_empty(u32 inode)
 
 static u32 format_filesystem(void)
 {
-    clear_bytes(liamfs_sector, X86_64_BLOCK_SECTOR_SIZE);
-    write_u32(liamfs_sector, LIAMFS_SUPER_MAGIC, LIAMFS_MAGIC);
-    write_u32(liamfs_sector, LIAMFS_SUPER_VERSION, LIAMFS_VERSION);
-    write_u32(liamfs_sector, LIAMFS_SUPER_BLOCK_SIZE, X86_64_BLOCK_SECTOR_SIZE);
-    write_u32(liamfs_sector, LIAMFS_SUPER_INODE_COUNT, LIAMFS_INODE_COUNT);
-    write_u32(liamfs_sector, LIAMFS_SUPER_ROOT_INODE, LIAMFS_ROOT_INODE);
-    write_u64(liamfs_sector, LIAMFS_SUPER_INODE_TABLE_LBA, LIAMFS_INODE_TABLE_LBA);
-    write_u64(liamfs_sector, LIAMFS_SUPER_DATA_START_LBA, LIAMFS_DATA_START_LBA);
-    if (x86_64_block_write_sector(liamfs_device_id, LIAMFS_SUPERBLOCK_LBA, liamfs_sector) == 0U) {
+    if (write_superblock_pair() == 0U) {
         return 0U;
     }
 
@@ -432,6 +452,147 @@ static u32 format_filesystem(void)
     return x86_64_block_write_sector(liamfs_device_id, LIAMFS_DATA_START_LBA, liamfs_sector);
 }
 
+static u32 repair_primary_superblock_from_backup(void)
+{
+    if (x86_64_block_read_sector(liamfs_device_id, LIAMFS_SUPERBLOCK_BACKUP_LBA, liamfs_scratch) == 0U) {
+        return 0U;
+    }
+
+    liamfs_state.backup_superblock_valid = valid_superblock(liamfs_scratch);
+    if (liamfs_state.backup_superblock_valid == 0U) {
+        return 0U;
+    }
+
+    if (x86_64_block_write_sector(liamfs_device_id, LIAMFS_SUPERBLOCK_LBA, liamfs_scratch) == 0U) {
+        return 0U;
+    }
+
+    liamfs_state.primary_superblock_repaired = 1U;
+    return x86_64_block_read_sector(liamfs_device_id, LIAMFS_SUPERBLOCK_LBA, liamfs_sector);
+}
+
+static u32 refresh_backup_superblock_state(void)
+{
+    if (x86_64_block_read_sector(liamfs_device_id, LIAMFS_SUPERBLOCK_BACKUP_LBA, liamfs_scratch) == 0U) {
+        return 0U;
+    }
+
+    liamfs_state.backup_superblock_valid = valid_superblock(liamfs_scratch);
+    if (liamfs_state.backup_superblock_valid != 0U) {
+        return 1U;
+    }
+
+    if (write_superblock_pair() == 0U ||
+        x86_64_block_read_sector(liamfs_device_id, LIAMFS_SUPERBLOCK_BACKUP_LBA, liamfs_scratch) == 0U) {
+        return 0U;
+    }
+
+    liamfs_state.backup_superblock_valid = valid_superblock(liamfs_scratch);
+    return liamfs_state.backup_superblock_valid;
+}
+
+static u32 inode_data_lba_valid(u64 lba)
+{
+    return ((lba >= LIAMFS_DATA_START_LBA) &&
+            (lba < (LIAMFS_DATA_START_LBA + (u64)LIAMFS_INODE_COUNT))) ? 1U : 0U;
+}
+
+static u32 fsck_directory_entries(u32 directory_inode, u32 *referenced)
+{
+    u64 directory_lba = 0ULL;
+
+    if (read_directory_data(directory_inode, liamfs_scratch, &directory_lba) == 0U) {
+        return 0U;
+    }
+
+    for (u32 i = 0U; i < LIAMFS_DIR_ENTRIES; ++i) {
+        u32 offset = i * LIAMFS_DIR_ENTRY_BYTES;
+        if (read_u32(liamfs_scratch, offset + LIAMFS_DIR_USED) == 0U) {
+            continue;
+        }
+
+        u32 entry_inode = read_u32(liamfs_scratch, offset + LIAMFS_DIR_INODE);
+        u32 entry_type = read_u32(liamfs_scratch, offset + LIAMFS_DIR_TYPE);
+        if ((entry_inode >= LIAMFS_INODE_COUNT) ||
+            ((entry_type != LIAMFS_TYPE_FILE) && (entry_type != LIAMFS_TYPE_DIRECTORY)) ||
+            (read_inode(entry_inode, liamfs_sector) == 0U) ||
+            (read_u32(liamfs_sector, LIAMFS_INODE_USED) == 0U) ||
+            (read_u32(liamfs_sector, LIAMFS_INODE_TYPE) != entry_type) ||
+            (inode_data_lba_valid(read_u64(liamfs_sector, LIAMFS_INODE_DATA_LBA)) == 0U)) {
+            return 0U;
+        }
+
+        referenced[entry_inode] = 1U;
+    }
+
+    return 1U;
+}
+
+static void run_fsck(void)
+{
+    u32 referenced[LIAMFS_INODE_COUNT];
+
+    for (u32 i = 0U; i < LIAMFS_INODE_COUNT; ++i) {
+        referenced[i] = 0U;
+    }
+    referenced[LIAMFS_ROOT_INODE] = 1U;
+
+    liamfs_state.fsck_superblock_ok =
+        ((liamfs_state.superblock_valid != 0U) &&
+         (liamfs_state.backup_superblock_valid != 0U)) ? 1U : 0U;
+
+    liamfs_state.fsck_inode_table_ok = 1U;
+    for (u32 i = 0U; i < LIAMFS_INODE_COUNT; ++i) {
+        if (read_inode(i, liamfs_sector) == 0U) {
+            liamfs_state.fsck_inode_table_ok = 0U;
+            break;
+        }
+
+        if (read_u32(liamfs_sector, LIAMFS_INODE_USED) == 0U) {
+            continue;
+        }
+
+        u32 type = read_u32(liamfs_sector, LIAMFS_INODE_TYPE);
+        if (((type != LIAMFS_TYPE_FILE) && (type != LIAMFS_TYPE_DIRECTORY)) ||
+            (inode_data_lba_valid(read_u64(liamfs_sector, LIAMFS_INODE_DATA_LBA)) == 0U)) {
+            liamfs_state.fsck_inode_table_ok = 0U;
+            break;
+        }
+    }
+
+    liamfs_state.fsck_root_directory_ok =
+        ((read_inode(LIAMFS_ROOT_INODE, liamfs_sector) != 0U) &&
+         (read_u32(liamfs_sector, LIAMFS_INODE_USED) != 0U) &&
+         (read_u32(liamfs_sector, LIAMFS_INODE_TYPE) == LIAMFS_TYPE_DIRECTORY) &&
+         (read_u64(liamfs_sector, LIAMFS_INODE_DATA_LBA) == LIAMFS_DATA_START_LBA)) ? 1U : 0U;
+
+    liamfs_state.fsck_directory_entries_ok =
+        fsck_directory_entries(LIAMFS_ROOT_INODE, referenced);
+
+    liamfs_state.fsck_orphan_scan_ok = 1U;
+    for (u32 i = 1U; i < LIAMFS_INODE_COUNT; ++i) {
+        if (read_inode(i, liamfs_sector) == 0U) {
+            liamfs_state.fsck_orphan_scan_ok = 0U;
+            break;
+        }
+        if ((read_u32(liamfs_sector, LIAMFS_INODE_USED) != 0U) &&
+            (referenced[i] == 0U)) {
+            liamfs_state.fsck_orphan_scan_ok = 0U;
+            break;
+        }
+    }
+
+    liamfs_state.fsck_ok =
+        ((liamfs_state.fsck_superblock_ok != 0U) &&
+         (liamfs_state.fsck_inode_table_ok != 0U) &&
+         (liamfs_state.fsck_root_directory_ok != 0U) &&
+         (liamfs_state.fsck_directory_entries_ok != 0U) &&
+         (liamfs_state.fsck_orphan_scan_ok != 0U)) ? 1U : 0U;
+    liamfs_state.repair_ready =
+        ((liamfs_state.backup_superblock_valid != 0U) &&
+         (liamfs_state.fsck_ok != 0U)) ? 1U : 0U;
+}
+
 static u32 mount_filesystem(u32 block_device_id)
 {
     liamfs_device_id = block_device_id;
@@ -445,16 +606,21 @@ static u32 mount_filesystem(u32 block_device_id)
     }
 
     if (valid_superblock(liamfs_sector) == 0U) {
-        if (format_filesystem() == 0U) {
-            return 0U;
-        }
-        liamfs_state.formatted = 1U;
-        if (x86_64_block_read_sector(liamfs_device_id, LIAMFS_SUPERBLOCK_LBA, liamfs_sector) == 0U) {
-            return 0U;
+        if (repair_primary_superblock_from_backup() == 0U) {
+            if (format_filesystem() == 0U) {
+                return 0U;
+            }
+            liamfs_state.formatted = 1U;
+            if (x86_64_block_read_sector(liamfs_device_id, LIAMFS_SUPERBLOCK_LBA, liamfs_sector) == 0U) {
+                return 0U;
+            }
         }
     }
 
     liamfs_state.superblock_valid = valid_superblock(liamfs_sector);
+    if (refresh_backup_superblock_state() == 0U) {
+        return 0U;
+    }
     liamfs_state.version = read_u32(liamfs_sector, LIAMFS_SUPER_VERSION);
     liamfs_state.block_size = read_u32(liamfs_sector, LIAMFS_SUPER_BLOCK_SIZE);
     liamfs_state.inode_count = read_u32(liamfs_sector, LIAMFS_SUPER_INODE_COUNT);
@@ -470,6 +636,9 @@ static u32 mount_filesystem(u32 block_device_id)
          (read_u32(liamfs_sector, LIAMFS_INODE_TYPE) == LIAMFS_TYPE_DIRECTORY) &&
          (read_u64(liamfs_sector, LIAMFS_INODE_DATA_LBA) == LIAMFS_DATA_START_LBA)) ? 1U : 0U;
     liamfs_state.mounted = liamfs_state.root_inode_ready;
+    if (liamfs_state.mounted != 0U) {
+        run_fsck();
+    }
     return liamfs_state.mounted;
 }
 
@@ -699,9 +868,12 @@ static void run_smoke(void)
          (x86_64_liamfs_directory_contains("etc") != 0U) &&
          (x86_64_liamfs_directory_contains("etc/desktop") == 0U)) ? 1U : 0U;
 
+    run_fsck();
+
     liamfs_state.smoke_ok =
         ((liamfs_state.mounted != 0U) &&
          (liamfs_state.superblock_valid != 0U) &&
+         (liamfs_state.repair_ready != 0U) &&
          (liamfs_state.root_inode_ready != 0U) &&
          (liamfs_state.directory_create_ok != 0U) &&
          (liamfs_state.directory_list_ok != 0U) &&

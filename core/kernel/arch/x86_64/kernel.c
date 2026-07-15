@@ -1,4 +1,5 @@
 #include "ahci.h"
+#include "acpi.h"
 #include "block.h"
 #include "boot_context.h"
 #include "console.h"
@@ -195,10 +196,20 @@ static void report_liamfs_state(const struct x86_64_liamfs_state *state)
     x86_64_serial_write_u32("LiamFS formatted: ", state->formatted);
     x86_64_serial_write_u32("LiamFS mounted: ", state->mounted);
     x86_64_serial_write_u32("LiamFS superblock valid: ", state->superblock_valid);
+    x86_64_serial_write_u32("LiamFS backup superblock valid: ", state->backup_superblock_valid);
+    x86_64_serial_write_u32("LiamFS backup superblock written: ", state->backup_superblock_written);
+    x86_64_serial_write_u32("LiamFS primary superblock repaired: ", state->primary_superblock_repaired);
     x86_64_serial_write_u32("LiamFS version: ", state->version);
     x86_64_serial_write_u32("LiamFS block size: ", state->block_size);
     x86_64_serial_write_u32("LiamFS inode count: ", state->inode_count);
     x86_64_serial_write_u32("LiamFS root inode ready: ", state->root_inode_ready);
+    x86_64_serial_write_u32("LiamFS fsck superblock ok: ", state->fsck_superblock_ok);
+    x86_64_serial_write_u32("LiamFS fsck inode table ok: ", state->fsck_inode_table_ok);
+    x86_64_serial_write_u32("LiamFS fsck root directory ok: ", state->fsck_root_directory_ok);
+    x86_64_serial_write_u32("LiamFS fsck directory entries ok: ", state->fsck_directory_entries_ok);
+    x86_64_serial_write_u32("LiamFS fsck orphan scan ok: ", state->fsck_orphan_scan_ok);
+    x86_64_serial_write_u32("LiamFS fsck ok: ", state->fsck_ok);
+    x86_64_serial_write_u32("LiamFS repair ready: ", state->repair_ready);
     x86_64_serial_write_u32("LiamFS directory create ok: ", state->directory_create_ok);
     x86_64_serial_write_u32("LiamFS directory list ok: ", state->directory_list_ok);
     x86_64_serial_write_u32("LiamFS file create ok: ", state->file_create_ok);
@@ -382,6 +393,23 @@ static void report_cpu_state(const struct x86_64_cpuid_state *state)
     x86_64_serial_write_u32("CPU long mode: ", state->has_long_mode);
     x86_64_serial_write_u32("CPU hypervisor: ", state->hypervisor_present);
     x86_64_serial_write_u32("CPU baseline ok: ", state->baseline_ok);
+}
+
+static void report_acpi_state(const struct x86_64_acpi_state *state)
+{
+    x86_64_serial_write_line("x86_64 ACPI discovery online");
+    x86_64_serial_write_u32("ACPI initialized: ", state->initialized);
+    x86_64_serial_write_u32("ACPI EBDA scanned: ", state->ebda_scanned);
+    x86_64_serial_write_u32("ACPI BIOS area scanned: ", state->bios_area_scanned);
+    x86_64_serial_write_u32("ACPI RSDP found: ", state->rsdp_found);
+    x86_64_serial_write_u32("ACPI RSDP checksum ok: ", state->checksum_ok);
+    x86_64_serial_write_u32("ACPI RSDP extended checksum ok: ", state->extended_checksum_ok);
+    x86_64_serial_write_u32("ACPI revision: ", state->revision);
+    x86_64_serial_write_hex32("ACPI RSDT address: 0x", state->rsdt_address);
+    x86_64_serial_write_hex64("ACPI XSDT address: 0x", state->xsdt_address);
+    x86_64_serial_write_u32("ACPI table pointer ready: ", state->table_pointer_ready);
+    x86_64_serial_write_u32("ACPI discovery ready: ", state->discovery_ready);
+    x86_64_serial_write_u32("ACPI power management ready: ", state->power_management_ready);
 }
 
 static void report_pci_state(const struct x86_64_pci_state *state)
@@ -765,6 +793,7 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
 {
     struct x86_64_ahci_state ahci_state;
     struct x86_64_ahci_block_context ahci_block_context;
+    struct x86_64_acpi_state acpi_state;
     struct x86_64_nvme_state nvme_state;
     struct x86_64_nvme_block_context nvme_block_context;
     struct x86_64_block_state block_state;
@@ -795,6 +824,7 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     x86_64_serial_write_line("boot-pipeline: GRUB ready");
     x86_64_serial_write_line("boot-pipeline: Kernel ready");
     x86_64_cpuid_state_init(&cpuid_state);
+    x86_64_acpi_probe(&acpi_state);
     x86_64_pci_scan(&pci_state);
     x86_64_storage_hw_init(&storage_hw_state, &pci_state);
     x86_64_paging_state_init(&paging_state);
@@ -865,6 +895,7 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
                                  &context.memory_layout, &paging_plan);
     x86_64_runtime_enter_higher_half(&runtime_entry, &paging_activation,
                                      &context.memory_layout, &paging_plan);
+    report_acpi_state(&acpi_state);
     report_framebuffer_summary(&context.boot_info);
     report_framebuffer_mapping_summary(&paging_builder);
     report_framebuffer_surface(&framebuffer_state);

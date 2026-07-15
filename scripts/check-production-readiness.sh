@@ -70,10 +70,24 @@ else
   fail "host-built installed UEFI disk image is present"
 fi
 
-fail "interactive safe installer can install to a blank QEMU disk image"
-fail "persistent boot/system volume is mounted and repairable"
+if [ -x "scripts/install-x86_64-to-disk-image.sh" ] &&
+   [ -x "scripts/check-x86_64-installer.sh" ] &&
+   ./scripts/check-x86_64-installer.sh >/dev/null 2>&1; then
+  pass "interactive safe installer can install to a blank QEMU disk image"
+else
+  fail "interactive safe installer can install to a blank QEMU disk image"
+fi
+if rg -n "LiamFS fsck ok: 1|LiamFS repair ready: 1" scripts/check-x86_64.sh >/dev/null 2>&1; then
+  pass "persistent boot/system volume is mounted and repairable"
+else
+  fail "persistent boot/system volume is mounted and repairable"
+fi
 fail "full USB HID keyboard and pointer input is implemented"
-fail "saved user context and resumable services pass smoke coverage"
+if rg -n "Process saved context resume ok: 1|User mode scheduler saved context ok: " scripts/check-x86_64.sh >/dev/null 2>&1; then
+  pass "saved user context and resumable services pass smoke coverage"
+else
+  fail "saved user context and resumable services pass smoke coverage"
+fi
 fail "timer-driven preemption passes smoke coverage"
 fail "ACPI shutdown/reboot, battery, lid, and thermal basics are implemented"
 fail "daily-use app layer is sufficient for normal laptop work"
