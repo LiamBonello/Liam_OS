@@ -809,6 +809,7 @@ static inline u64 x86_64_syscall_dispatch(struct x86_64_syscall_dispatch_state *
         }
 
         state->exec_spawned_pid = x86_64_process_create_user_image((const char *)arg0,
+                                                                   state->current_pid,
                                                                    (const u8 *)state->exec_user_code_page,
                                                                    state->exec_user_image_bytes,
                                                                    state->exec_entry,
@@ -875,6 +876,7 @@ static inline u64 x86_64_syscall_dispatch(struct x86_64_syscall_dispatch_state *
 
         state->spawn_loaded = 1U;
         state->spawn_spawned_pid = x86_64_process_create_user_image((const char *)arg0,
+                                                                    state->current_pid,
                                                                     (const u8 *)state->exec_user_code_page,
                                                                     state->exec_user_image_bytes,
                                                                     state->exec_entry,

@@ -30,7 +30,7 @@
 #define X86_64_INPUT_DEVICE_BACKEND_USB_HID 2U
 #define X86_64_INPUT_DEVICE_FLAG_PRESENT 1U
 #define X86_64_INPUT_DEVICE_FLAG_READY 2U
-#define X86_64_INPUT_DEVICE_FLAG_PLACEHOLDER 4U
+#define X86_64_INPUT_DEVICE_FLAG_ENUMERATED_ONLY 4U
 
 struct x86_64_input_event {
     u32 type;
@@ -139,7 +139,7 @@ struct x86_64_input_device {
     u32 backend;
     u32 present;
     u32 ready;
-    u32 placeholder;
+    u32 enumerated_only;
     u32 instance_id;
     u32 event_count;
     u32 last_sequence;

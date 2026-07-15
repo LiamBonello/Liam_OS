@@ -243,6 +243,7 @@ u32 x86_64_process_create(const char *name,
                           x86_64_process_entry_t entry,
                           void *arg);
 u32 x86_64_process_create_user_image(const char *path,
+                                      u32 parent_pid,
                                       const u8 *loaded_code_pages,
                                       u64 code_bytes,
                                       u64 entry,

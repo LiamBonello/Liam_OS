@@ -118,7 +118,7 @@ $(error Unsupported ARCH '$(ARCH)'. Supported: $(SUPPORTED_ARCHES))
 endif
 
 ifeq ($(ARCH),x86_64)
-$(error ARCH=x86_64 is scaffolded but not the default build path yet. Use 'make x86_64-info', 'make x86_64-kernel', 'make x86_64-iso', or 'make x86_64-run' for staged migration work.)
+$(error Use the explicit x86_64 targets: 'make x86_64-kernel', 'make x86_64-iso', or 'make x86_64-run'. The legacy ARCH variable is only for the i386 reference path.)
 endif
 
 ASM_SRC := \
@@ -229,7 +229,8 @@ x86_64-run-check-tools: x86_64-iso-check-tools
 
 x86_64-info:
 	@echo "Liam_OS x86_64 path is the active target architecture."
-	@echo "The default build remains i386 for compatibility while x86_64 reaches feature parity."
+	@echo "From the repository root, make, make run, and make check target x86_64."
+	@echo "Inside core/, use explicit x86_64-* targets; bare make remains the legacy i386 reference path."
 	@echo "Targets: make x86_64-kernel, make x86_64-iso, make x86_64-run"
 	@echo "Artifacts: $(X86_64_KERNEL) and $(X86_64_ISO)"
 	@echo "Optional self-test targets: make x86_64-exception-test-iso and make x86_64-exception-test-run"
@@ -237,10 +238,10 @@ x86_64-info:
 	@echo "See: kernel/arch/x86_64/README.md for the current milestone plan."
 
 x86_64-kernel: x86_64-check-tools $(X86_64_KERNEL)
-	@echo "Built experimental x86_64 kernel artifact: $(X86_64_KERNEL)"
+	@echo "Built x86_64 kernel artifact: $(X86_64_KERNEL)"
 
 x86_64-iso: x86_64-iso-check-tools $(X86_64_ISO)
-	@echo "Built experimental x86_64 ISO: $(X86_64_ISO)"
+	@echo "Built x86_64 ISO: $(X86_64_ISO)"
 
 x86_64-run: x86_64-run-check-tools $(X86_64_ISO)
 	$(QEMU_x86_64) -display none -monitor none -serial stdio -boot d -cdrom $(X86_64_ISO)
@@ -252,7 +253,7 @@ x86_64-smoke:
 	../scripts/check-x86_64.sh
 
 x86_64-exception-test-iso: x86_64-iso-check-tools $(X86_64_EXCEPTION_TEST_ISO)
-	@echo "Built experimental x86_64 exception self-test ISO: $(X86_64_EXCEPTION_TEST_ISO)"
+	@echo "Built x86_64 exception self-test ISO: $(X86_64_EXCEPTION_TEST_ISO)"
 
 x86_64-exception-test-run: x86_64-run-check-tools $(X86_64_EXCEPTION_TEST_ISO)
 	$(QEMU_x86_64) -display none -monitor none -serial stdio -boot d -cdrom $(X86_64_EXCEPTION_TEST_ISO)

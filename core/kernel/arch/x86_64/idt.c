@@ -920,7 +920,7 @@ void x86_64_input_registry_initialize(u32 usb_controller_count,
         input_registry_state.devices[i].backend = 0U;
         input_registry_state.devices[i].present = 0U;
         input_registry_state.devices[i].ready = 0U;
-        input_registry_state.devices[i].placeholder = 0U;
+        input_registry_state.devices[i].enumerated_only = 0U;
         input_registry_state.devices[i].instance_id = 0U;
         input_registry_state.devices[i].event_count = 0U;
         input_registry_state.devices[i].last_sequence = 0U;
@@ -932,7 +932,7 @@ void x86_64_input_registry_initialize(u32 usb_controller_count,
         input_registry_state.devices[index].backend = X86_64_INPUT_DEVICE_BACKEND_PS2;
         input_registry_state.devices[index].present = 1U;
         input_registry_state.devices[index].ready = keyboard_state.keyboard_ok;
-        input_registry_state.devices[index].placeholder = 0U;
+        input_registry_state.devices[index].enumerated_only = 0U;
         input_registry_state.devices[index].instance_id = 1U;
         input_registry_state.devices[index].flags = X86_64_INPUT_DEVICE_FLAG_PRESENT |
                                                      X86_64_INPUT_DEVICE_FLAG_READY;
@@ -945,7 +945,7 @@ void x86_64_input_registry_initialize(u32 usb_controller_count,
         input_registry_state.devices[index].backend = X86_64_INPUT_DEVICE_BACKEND_PS2;
         input_registry_state.devices[index].present = 1U;
         input_registry_state.devices[index].ready = mouse_state.mouse_ok;
-        input_registry_state.devices[index].placeholder = 0U;
+        input_registry_state.devices[index].enumerated_only = 0U;
         input_registry_state.devices[index].instance_id = 2U;
         input_registry_state.devices[index].flags = X86_64_INPUT_DEVICE_FLAG_PRESENT |
                                                      X86_64_INPUT_DEVICE_FLAG_READY;
@@ -960,11 +960,11 @@ void x86_64_input_registry_initialize(u32 usb_controller_count,
         input_registry_state.devices[index].backend = X86_64_INPUT_DEVICE_BACKEND_USB_HID;
         input_registry_state.devices[index].present = 1U;
         input_registry_state.devices[index].ready = usb_hid_foundation_ready;
-        input_registry_state.devices[index].placeholder = 1U;
+        input_registry_state.devices[index].enumerated_only = 1U;
         input_registry_state.devices[index].instance_id = 3U;
         input_registry_state.devices[index].flags = X86_64_INPUT_DEVICE_FLAG_PRESENT |
                                                      X86_64_INPUT_DEVICE_FLAG_READY |
-                                                     X86_64_INPUT_DEVICE_FLAG_PLACEHOLDER;
+                                                     X86_64_INPUT_DEVICE_FLAG_ENUMERATED_ONLY;
         input_registry_state.device_count += 1U;
         index += 1U;
 
@@ -972,11 +972,11 @@ void x86_64_input_registry_initialize(u32 usb_controller_count,
         input_registry_state.devices[index].backend = X86_64_INPUT_DEVICE_BACKEND_USB_HID;
         input_registry_state.devices[index].present = 1U;
         input_registry_state.devices[index].ready = usb_hid_foundation_ready;
-        input_registry_state.devices[index].placeholder = 1U;
+        input_registry_state.devices[index].enumerated_only = 1U;
         input_registry_state.devices[index].instance_id = 4U;
         input_registry_state.devices[index].flags = X86_64_INPUT_DEVICE_FLAG_PRESENT |
                                                      X86_64_INPUT_DEVICE_FLAG_READY |
-                                                     X86_64_INPUT_DEVICE_FLAG_PLACEHOLDER;
+                                                     X86_64_INPUT_DEVICE_FLAG_ENUMERATED_ONLY;
         input_registry_state.device_count += 1U;
         input_registry_state.usb_hid_registered = 1U;
     }

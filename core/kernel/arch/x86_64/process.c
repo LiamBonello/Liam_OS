@@ -337,9 +337,95 @@ static const char *process_mode_name(u32 mode)
     }
 }
 
+static const char *process_class_name(u32 schedule_class)
+{
+    switch (schedule_class) {
+    case X86_64_PROCESS_CLASS_FOREGROUND:
+        return "foreground";
+    case X86_64_PROCESS_CLASS_SERVICE:
+        return "service";
+    case X86_64_PROCESS_CLASS_BACKGROUND:
+        return "background";
+    default:
+        return "none";
+    }
+}
+
+static const char *process_block_reason_name(u32 block_reason)
+{
+    switch (block_reason) {
+    case X86_64_PROCESS_BLOCK_SLEEP:
+        return "sleep";
+    case X86_64_PROCESS_BLOCK_READ:
+        return "read";
+    case X86_64_PROCESS_BLOCK_WAIT:
+        return "wait";
+    case X86_64_PROCESS_BLOCK_INPUT:
+        return "input";
+    default:
+        return "none";
+    }
+}
+
+static u32 string_equals(const char *left, const char *right)
+{
+    if (left == (const char *)0 || right == (const char *)0) {
+        return 0U;
+    }
+
+    u32 offset = 0U;
+    while (left[offset] != '\0' && right[offset] != '\0') {
+        if (left[offset] != right[offset]) {
+            return 0U;
+        }
+        offset += 1U;
+    }
+
+    return left[offset] == right[offset];
+}
+
+static u32 schedule_class_for_path(const char *path)
+{
+    if (path == (const char *)0) {
+        return X86_64_PROCESS_CLASS_BACKGROUND;
+    }
+
+    if (string_equals(path, "/bin/sessiond")) {
+        return X86_64_PROCESS_CLASS_FOREGROUND;
+    }
+
+    if (string_equals(path, "/bin/windowd-service") ||
+        string_equals(path, "/bin/inputd") ||
+        string_equals(path, "/bin/storaged") ||
+        string_equals(path, "/bin/audiod") ||
+        string_equals(path, "/bin/device-manager") ||
+        string_equals(path, "/bin/eventd")) {
+        return X86_64_PROCESS_CLASS_SERVICE;
+    }
+
+    return X86_64_PROCESS_CLASS_BACKGROUND;
+}
+
+static void initialize_process_metadata(struct x86_64_process *process,
+                                        u32 parent_pid,
+                                        u32 mode,
+                                        u32 schedule_class)
+{
+    process->parent_pid = parent_pid;
+    process->state = X86_64_PROCESS_READY;
+    process->mode = mode;
+    process->schedule_class = schedule_class;
+    process->block_reason = X86_64_PROCESS_BLOCK_NONE;
+    process->wake_tick = 0U;
+    process->scheduler_ticks = 0U;
+    process->scheduler_yields = 0U;
+    process->scheduler_runs = 0U;
+    clear_bytes(&process->saved_context, sizeof(process->saved_context));
+}
+
 static struct x86_64_process *find_unused_process(void)
 {
-    for (u32 i = 0; i < X86_64_PROCESS_MAX_PROCESSES; ++i) {
+    for (u32 i = 0U; i < X86_64_PROCESS_MAX_PROCESSES; ++i) {
         if (process_table[i].state == X86_64_PROCESS_UNUSED) {
             return &process_table[i];
         }
@@ -350,7 +436,7 @@ static struct x86_64_process *find_unused_process(void)
 
 static struct x86_64_process *find_process_by_pid(u32 pid)
 {
-    for (u32 i = 0; i < X86_64_PROCESS_MAX_PROCESSES; ++i) {
+    for (u32 i = 0U; i < X86_64_PROCESS_MAX_PROCESSES; ++i) {
         if (process_table[i].state != X86_64_PROCESS_UNUSED && process_table[i].pid == pid) {
             return &process_table[i];
         }
@@ -400,12 +486,35 @@ static struct x86_64_process *find_next_ready_user_process(void)
 static u32 count_processes_with_state(u32 state)
 {
     u32 count = 0U;
-    for (u32 i = 0; i < X86_64_PROCESS_MAX_PROCESSES; ++i) {
+    for (u32 i = 0U; i < X86_64_PROCESS_MAX_PROCESSES; ++i) {
         if (process_table[i].state == state) {
             count += 1U;
         }
     }
+    return count;
+}
 
+static u32 count_processes_with_class(u32 schedule_class)
+{
+    u32 count = 0U;
+    for (u32 i = 0U; i < X86_64_PROCESS_MAX_PROCESSES; ++i) {
+        if (process_table[i].state != X86_64_PROCESS_UNUSED &&
+            process_table[i].schedule_class == schedule_class) {
+            count += 1U;
+        }
+    }
+    return count;
+}
+
+static u32 count_processes_with_saved_context(void)
+{
+    u32 count = 0U;
+    for (u32 i = 0U; i < X86_64_PROCESS_MAX_PROCESSES; ++i) {
+        if (process_table[i].state != X86_64_PROCESS_UNUSED &&
+            process_table[i].saved_context.valid != 0U) {
+            count += 1U;
+        }
+    }
     return count;
 }
 
@@ -692,6 +801,12 @@ static void refresh_counts(void)
 {
     process_state.exited_processes = count_processes_with_state(X86_64_PROCESS_EXITED);
     process_state.failed_processes = count_processes_with_state(X86_64_PROCESS_FAILED);
+    process_state.sleeping_processes = count_processes_with_state(X86_64_PROCESS_SLEEPING);
+    process_state.blocked_processes = count_processes_with_state(X86_64_PROCESS_BLOCKED);
+    process_state.foreground_processes = count_processes_with_class(X86_64_PROCESS_CLASS_FOREGROUND);
+    process_state.service_processes = count_processes_with_class(X86_64_PROCESS_CLASS_SERVICE);
+    process_state.background_processes = count_processes_with_class(X86_64_PROCESS_CLASS_BACKGROUND);
+    process_state.saved_contexts = count_processes_with_saved_context();
     process_state.completed_child_queue_depth = child_status_count;
     process_state.worker_a_count = worker_a_runs;
     process_state.worker_b_count = worker_b_runs;
@@ -780,8 +895,10 @@ u32 x86_64_process_create(const char *name,
 
     process->pid = next_pid;
     next_pid += 1U;
-    process->state = X86_64_PROCESS_READY;
-    process->mode = X86_64_PROCESS_MODE_KERNEL;
+    initialize_process_metadata(process,
+                                X86_64_PROCESS_INVALID_PID,
+                                X86_64_PROCESS_MODE_KERNEL,
+                                X86_64_PROCESS_CLASS_SERVICE);
     copy_name(process->name, name);
     copy_image_path(process->image_path, "");
     process->entry = entry;
@@ -801,6 +918,7 @@ u32 x86_64_process_create(const char *name,
 }
 
 u32 x86_64_process_create_user_image(const char *path,
+                                      u32 parent_pid,
                                       const u8 *loaded_code_pages,
                                       u64 code_bytes,
                                       u64 entry,
@@ -835,8 +953,10 @@ u32 x86_64_process_create_user_image(const char *path,
 
     process->pid = next_pid;
     next_pid += 1U;
-    process->state = X86_64_PROCESS_READY;
-    process->mode = X86_64_PROCESS_MODE_USER;
+    initialize_process_metadata(process,
+                                parent_pid,
+                                X86_64_PROCESS_MODE_USER,
+                                schedule_class_for_path(path));
     copy_name(process->name, "user-process");
     copy_image_path(process->image_path, path);
     process->entry = (x86_64_process_entry_t)0;
@@ -934,7 +1054,7 @@ u32 x86_64_process_reap_user(u32 pid)
 u32 x86_64_process_reap_exited_user_processes(void)
 {
     u32 reaped = 0U;
-    for (u32 i = 0; i < X86_64_PROCESS_MAX_PROCESSES; ++i) {
+    for (u32 i = 0U; i < X86_64_PROCESS_MAX_PROCESSES; ++i) {
         u32 pid = process_table[i].pid;
         if (process_table[i].mode == X86_64_PROCESS_MODE_USER &&
             (process_table[i].state == X86_64_PROCESS_EXITED ||
@@ -1012,7 +1132,7 @@ u64 x86_64_process_snapshot(char *buffer, u64 size)
     }
 
     u64 offset = 0ULL;
-    offset = append_string(buffer, size, offset, "PID STATE MODE NAME\n");
+    offset = append_string(buffer, size, offset, "PID STATE MODE NAME PPID CLASS BLOCK SAVED YIELDS RUNS\n");
 
     for (u32 i = 0U; i < X86_64_PROCESS_MAX_PROCESSES; ++i) {
         const struct x86_64_process *process = &process_table[i];
@@ -1031,6 +1151,18 @@ u64 x86_64_process_snapshot(char *buffer, u64 size)
             offset = append_char(buffer, size, offset, ' ');
             offset = append_string(buffer, size, offset, process->image_path);
         }
+        offset = append_string(buffer, size, offset, " ppid ");
+        offset = append_u32_decimal(buffer, size, offset, process->parent_pid);
+        offset = append_string(buffer, size, offset, " class ");
+        offset = append_string(buffer, size, offset, process_class_name(process->schedule_class));
+        offset = append_string(buffer, size, offset, " block ");
+        offset = append_string(buffer, size, offset, process_block_reason_name(process->block_reason));
+        offset = append_string(buffer, size, offset, " saved ");
+        offset = append_u32_decimal(buffer, size, offset, process->saved_context.valid);
+        offset = append_string(buffer, size, offset, " yields ");
+        offset = append_u32_decimal(buffer, size, offset, process->scheduler_yields);
+        offset = append_string(buffer, size, offset, " runs ");
+        offset = append_u32_decimal(buffer, size, offset, process->scheduler_runs);
         offset = append_char(buffer, size, offset, '\n');
     }
 
@@ -1089,13 +1221,26 @@ u32 x86_64_process_prepare_next_user(struct x86_64_user_schedule_state *state)
 
     state->candidate_found = 1U;
     state->selected_pid = process->pid;
+    state->selected_parent_pid = process->parent_pid;
     state->selected_state = process->state;
     state->selected_mode = process->mode;
+    state->selected_class = process->schedule_class;
+    state->selected_block_reason = process->block_reason;
     state->address_space_id = process->address_space_id;
     state->cr3 = process->cr3;
-    state->user_entry = process->user_entry;
-    state->user_rsp = X86_64_USER_STACK_TOP - X86_64_PROCESS_USER_STACK_ALIGNMENT;
-    state->user_rflags = X86_64_PROCESS_USER_RFLAGS;
+    state->saved_context_valid = process->saved_context.valid;
+    if (process->saved_context.valid != 0U) {
+        state->user_entry = process->saved_context.rip;
+        state->user_rsp = process->saved_context.rsp;
+        state->user_rflags = process->saved_context.rflags;
+        state->saved_rip = process->saved_context.rip;
+        state->saved_rsp = process->saved_context.rsp;
+        state->saved_rflags = process->saved_context.rflags;
+    } else {
+        state->user_entry = process->user_entry;
+        state->user_rsp = X86_64_USER_STACK_TOP - X86_64_PROCESS_USER_STACK_ALIGNMENT;
+        state->user_rflags = X86_64_PROCESS_USER_RFLAGS;
+    }
     state->user_code_page = process->user_code_page;
     state->user_stack_page = process->user_stack_page;
     state->entry_valid =
@@ -1131,8 +1276,14 @@ u32 x86_64_process_prepare_next_user(struct x86_64_user_schedule_state *state)
 
     process_state.user_scheduler_ready = state->scheduler_ok;
     process_state.last_scheduled_user_pid = state->selected_pid;
+    process_state.last_scheduled_parent_pid = state->selected_parent_pid;
+    process_state.last_scheduled_class = state->selected_class;
+    process_state.last_scheduled_block_reason = state->selected_block_reason;
     process_state.scheduled_user_rsp = state->user_rsp;
     process_state.scheduled_user_rflags = state->user_rflags;
+    process_state.scheduled_saved_rip = state->saved_rip;
+    process_state.scheduled_saved_rsp = state->saved_rsp;
+    process_state.scheduled_saved_rflags = state->saved_rflags;
 
     return state->scheduler_ok;
 }
@@ -1219,6 +1370,7 @@ void x86_64_process_run_smoke(struct x86_64_process_smoke_state *state)
     u32 user_pid = X86_64_PROCESS_INVALID_PID;
     if (first_process != (struct x86_64_process *)0) {
         user_pid = x86_64_process_create_user_image("/bin/smoke",
+                                                    first_pid,
                                                     (const u8 *)first_process->user_code_page,
                                                     16ULL,
                                                     X86_64_USER_CODE_BASE,
