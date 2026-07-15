@@ -1,0 +1,71 @@
+#!/usr/bin/env sh
+set -eu
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CORE="$ROOT/core"
+DIST="$ROOT/dist"
+ISO_SRC="$CORE/build/x86_64/liam_os_x86_64.iso"
+ISO_OUT="$DIST/liam_os_x86_64.iso"
+USB_OUT="$DIST/liam_os_x86_64_usb.img"
+CHECKSUMS="$DIST/SHA256SUMS"
+MANIFEST="$DIST/liam_os_x86_64_release.txt"
+
+hash_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1"
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1"
+  else
+    printf '%s\n' "Missing sha256sum or shasum" >&2
+    exit 1
+  fi
+}
+
+require_tool() {
+  if ! command -v "$1" >/dev/null 2>&1; then
+    printf '%s\n' "Missing tool: $1" >&2
+    exit 1
+  fi
+}
+
+require_tool cp
+require_tool mkdir
+require_tool wc
+
+cd "$ROOT"
+make check
+
+mkdir -p "$DIST"
+cp "$ISO_SRC" "$ISO_OUT"
+cp "$ISO_SRC" "$USB_OUT"
+
+(
+  cd "$DIST"
+  {
+    hash_file "liam_os_x86_64.iso"
+    hash_file "liam_os_x86_64_usb.img"
+  }
+) > "$CHECKSUMS"
+
+{
+  printf '%s\n' "Liam_OS x86_64 release artifacts"
+  printf '%s\n' "================================"
+  printf '%s\n' ""
+  printf '%s\n' "Artifacts:"
+  printf '%s\n' "- liam_os_x86_64.iso: GRUB rescue ISO for optical/VM boot and USB writing tools"
+  printf '%s\n' "- liam_os_x86_64_usb.img: byte-identical hybrid image copy for raw pendrive writing"
+  printf '%s\n' "- SHA256SUMS: checksum file for both boot artifacts"
+  printf '%s\n' ""
+  printf '%s\n' "Sizes:"
+  (cd "$DIST" && wc -c liam_os_x86_64.iso liam_os_x86_64_usb.img)
+  printf '%s\n' ""
+  printf '%s\n' "Validation:"
+  printf '%s\n' "- make check passed before these artifacts were copied"
+  printf '%s\n' "- The current boot path is BIOS/GRUB multiboot2; native UEFI boot is not implemented"
+  printf '%s\n' "- See USB_INSTALL.md before writing a physical pendrive"
+} > "$MANIFEST"
+
+printf '%s\n' "$MANIFEST"
+printf '%s\n' "$CHECKSUMS"
+printf '%s\n' "$ISO_OUT"
+printf '%s\n' "$USB_OUT"

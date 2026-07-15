@@ -1,6 +1,7 @@
 ./.gitignore
 ./Makefile
 ./SOURCE_MANIFEST.txt
+./USB_INSTALL.md
 ./core/Makefile
 ./core/boot/grub-x86_64-exception-test.cfg
 ./core/boot/grub-x86_64.cfg
@@ -29,6 +30,11 @@
 ./core/kernel/arch/i386/tss.c
 ./core/kernel/arch/i386/tss.h
 ./core/kernel/arch/x86_64/CONTRACTS.md
+./core/kernel/arch/x86_64/SCHEDULING.md
+./core/kernel/arch/x86_64/ahci.c
+./core/kernel/arch/x86_64/ahci.h
+./core/kernel/arch/x86_64/block.c
+./core/kernel/arch/x86_64/block.h
 ./core/kernel/arch/x86_64/boot32.asm
 ./core/kernel/arch/x86_64/boot_context.c
 ./core/kernel/arch/x86_64/boot_context.h
@@ -40,6 +46,8 @@
 ./core/kernel/arch/x86_64/cpuid.h
 ./core/kernel/arch/x86_64/desktop_services.c
 ./core/kernel/arch/x86_64/desktop_services.h
+./core/kernel/arch/x86_64/device_services.c
+./core/kernel/arch/x86_64/device_services.h
 ./core/kernel/arch/x86_64/framebuffer.c
 ./core/kernel/arch/x86_64/framebuffer.h
 ./core/kernel/arch/x86_64/gdt.c
@@ -53,14 +61,20 @@
 ./core/kernel/arch/x86_64/idt.h
 ./core/kernel/arch/x86_64/idt_stubs.asm
 ./core/kernel/arch/x86_64/kernel.c
+./core/kernel/arch/x86_64/liamfs.c
+./core/kernel/arch/x86_64/liamfs.h
 ./core/kernel/arch/x86_64/memory_layout.c
 ./core/kernel/arch/x86_64/memory_layout.h
+./core/kernel/arch/x86_64/nvme.c
+./core/kernel/arch/x86_64/nvme.h
 ./core/kernel/arch/x86_64/paging.c
 ./core/kernel/arch/x86_64/paging.h
 ./core/kernel/arch/x86_64/paging_builder.c
 ./core/kernel/arch/x86_64/paging_builder.h
 ./core/kernel/arch/x86_64/paging_plan.c
 ./core/kernel/arch/x86_64/paging_plan.h
+./core/kernel/arch/x86_64/pci.c
+./core/kernel/arch/x86_64/pci.h
 ./core/kernel/arch/x86_64/pmm.c
 ./core/kernel/arch/x86_64/pmm.h
 ./core/kernel/arch/x86_64/pmm_plan.c
@@ -70,6 +84,8 @@
 ./core/kernel/arch/x86_64/runtime.c
 ./core/kernel/arch/x86_64/runtime.h
 ./core/kernel/arch/x86_64/start.asm
+./core/kernel/arch/x86_64/storage_hw.c
+./core/kernel/arch/x86_64/storage_hw.h
 ./core/kernel/arch/x86_64/syscall.h
 ./core/kernel/arch/x86_64/syscall_dispatch.h
 ./core/kernel/arch/x86_64/syscall_msr.h
@@ -158,7 +174,9 @@
 ./core/userland/flat/syscheck/syscheck.asm
 ./core/userland/flat/ticks/ticks.asm
 ./core/userland/flat/uptime/uptime.asm
+./core/userland/x86_64/audiod/audiod.asm
 ./core/userland/x86_64/datatest/datatest.asm
+./core/userland/x86_64/device-manager/device-manager.asm
 ./core/userland/x86_64/eventd/eventd.asm
 ./core/userland/x86_64/file-manager/file-manager.asm
 ./core/userland/x86_64/hello/hello.asm
@@ -175,6 +193,7 @@
 ./core/userland/x86_64/timed/timed.asm
 ./core/userland/x86_64/windowd-service/windowd-service.asm
 ./core/userland/x86_64/windowd/windowd.asm
+./scripts/build-x86_64-release.sh
 ./scripts/check-core.sh
 ./scripts/check-x86_64.sh
 ./scripts/package-source.sh

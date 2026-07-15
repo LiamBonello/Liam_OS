@@ -1,4 +1,4 @@
-.PHONY: all core core-debug run run-debug check check-tools check-x86_64 x86_64-info x86_64-check-tools x86_64-iso-check-tools x86_64-kernel x86_64-iso x86_64-run legacy-i386 legacy-i386-debug legacy-i386-run clean manifest dist structure
+.PHONY: all core core-debug run run-debug check check-tools check-x86_64 x86_64-info x86_64-check-tools x86_64-iso-check-tools x86_64-kernel x86_64-iso x86_64-usb-image x86_64-release x86_64-run legacy-i386 legacy-i386-debug legacy-i386-run clean manifest dist structure
 
 all: x86_64-iso
 
@@ -35,6 +35,12 @@ x86_64-kernel:
 
 x86_64-iso:
 	$(MAKE) -C core x86_64-iso
+
+x86_64-usb-image:
+	$(MAKE) -C core x86_64-usb-image
+
+x86_64-release:
+	./scripts/build-x86_64-release.sh
 
 x86_64-run:
 	$(MAKE) -C core x86_64-run

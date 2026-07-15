@@ -46,6 +46,7 @@ X86_64_ISO_DIR := $(X86_64_BUILD_DIR)/iso
 X86_64_EXCEPTION_TEST_ISO_DIR := $(X86_64_BUILD_DIR)/iso-exception-test
 X86_64_KERNEL := $(X86_64_BUILD_DIR)/kernel.elf
 X86_64_ISO := $(X86_64_BUILD_DIR)/liam_os_x86_64.iso
+X86_64_USB_IMAGE := $(X86_64_BUILD_DIR)/liam_os_x86_64_usb.img
 X86_64_EXCEPTION_TEST_ISO := $(X86_64_BUILD_DIR)/liam_os_x86_64_exception_test.iso
 X86_64_GRUB_CFG := boot/grub-x86_64.cfg
 X86_64_EXCEPTION_TEST_GRUB_CFG := boot/grub-x86_64-exception-test.cfg
@@ -201,7 +202,7 @@ VPATH := \
 	kernel/memory \
 	kernel/userland
 
-.PHONY: all clean run run-debug debug check-tools userland x86_64-info x86_64-check-tools x86_64-iso-check-tools x86_64-run-check-tools x86_64-kernel x86_64-iso x86_64-run x86_64-run-gui x86_64-smoke x86_64-exception-test-iso x86_64-exception-test-run
+.PHONY: all clean run run-debug debug check-tools userland x86_64-info x86_64-check-tools x86_64-iso-check-tools x86_64-run-check-tools x86_64-kernel x86_64-iso x86_64-usb-image x86_64-run x86_64-run-gui x86_64-run-usb x86_64-smoke x86_64-exception-test-iso x86_64-exception-test-run
 
 all: $(ISO)
 
@@ -232,7 +233,7 @@ x86_64-info:
 	@echo "From the repository root, make, make run, and make check target x86_64."
 	@echo "Inside core/, use explicit x86_64-* targets; bare make remains the legacy i386 reference path."
 	@echo "Targets: make x86_64-kernel, make x86_64-iso, make x86_64-run"
-	@echo "Artifacts: $(X86_64_KERNEL) and $(X86_64_ISO)"
+	@echo "Artifacts: $(X86_64_KERNEL), $(X86_64_ISO), and $(X86_64_USB_IMAGE)"
 	@echo "Optional self-test targets: make x86_64-exception-test-iso and make x86_64-exception-test-run"
 	@echo "Interactive x86_64 serial I/O is routed to the terminal by make x86_64-run."
 	@echo "See: kernel/arch/x86_64/README.md for the current milestone plan."
@@ -243,11 +244,17 @@ x86_64-kernel: x86_64-check-tools $(X86_64_KERNEL)
 x86_64-iso: x86_64-iso-check-tools $(X86_64_ISO)
 	@echo "Built x86_64 ISO: $(X86_64_ISO)"
 
+x86_64-usb-image: x86_64-iso-check-tools $(X86_64_USB_IMAGE)
+	@echo "Built x86_64 USB image: $(X86_64_USB_IMAGE)"
+
 x86_64-run: x86_64-run-check-tools $(X86_64_ISO)
 	$(QEMU_x86_64) -display none -monitor none -serial stdio -boot d -cdrom $(X86_64_ISO)
 
 x86_64-run-gui: x86_64-run-check-tools $(X86_64_ISO)
 	$(QEMU_x86_64) -serial stdio -boot d -cdrom $(X86_64_ISO)
+
+x86_64-run-usb: x86_64-run-check-tools $(X86_64_USB_IMAGE)
+	$(QEMU_x86_64) -display none -monitor none -serial stdio -boot c -drive file=$(X86_64_USB_IMAGE),format=raw,if=ide
 
 x86_64-smoke:
 	../scripts/check-x86_64.sh
@@ -539,6 +546,9 @@ $(X86_64_ISO): $(X86_64_KERNEL) $(X86_64_GRUB_CFG)
 	cp $(X86_64_KERNEL) $(X86_64_ISO_DIR)/boot/kernel.elf
 	cp $(X86_64_GRUB_CFG) $(X86_64_ISO_DIR)/boot/grub/grub.cfg
 	grub-mkrescue -o $(X86_64_ISO) $(X86_64_ISO_DIR)
+
+$(X86_64_USB_IMAGE): $(X86_64_ISO)
+	cp $(X86_64_ISO) $(X86_64_USB_IMAGE)
 
 $(X86_64_EXCEPTION_TEST_ISO): $(X86_64_KERNEL) $(X86_64_EXCEPTION_TEST_GRUB_CFG)
 	rm -rf $(X86_64_EXCEPTION_TEST_ISO_DIR)
