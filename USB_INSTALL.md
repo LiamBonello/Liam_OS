@@ -33,10 +33,9 @@ Replace `/dev/sdX` with the whole USB device, not a partition such as `/dev/sdX1
 
 ## Current Hardware Scope
 
-- Boot mode: BIOS/CSM GRUB multiboot2.
-- Native UEFI boot: not implemented yet.
+- Boot modes: BIOS/CSM GRUB multiboot2 and UEFI GRUB multiboot2.
 - Storage: embedded read-only VFS, volatile session storage, AHCI/NVMe smoke-level hardware coverage, and LiamFS as the current persistent configuration store.
 - Input: PS/2 keyboard/mouse path plus USB HID controller enumeration; full USB HID report handling is not complete.
 - Scheduling: cooperative checkpoint diagnostics exist; saved user context, resumable services, and timer-driven preemption are still active kernel milestones.
 
-For QEMU validation, `make check` is the canonical gate.
+For QEMU validation, `make check` and `make check-x86_64-uefi` are the canonical boot gates.

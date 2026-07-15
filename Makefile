@@ -1,4 +1,4 @@
-.PHONY: all core core-debug run run-debug check check-tools check-x86_64 x86_64-info x86_64-check-tools x86_64-iso-check-tools x86_64-kernel x86_64-iso x86_64-usb-image x86_64-release x86_64-run legacy-i386 legacy-i386-debug legacy-i386-run clean manifest dist structure
+.PHONY: all core core-debug run run-debug check check-tools check-x86_64 check-x86_64-uefi production-check x86_64-info x86_64-check-tools x86_64-iso-check-tools x86_64-kernel x86_64-iso x86_64-usb-image x86_64-release x86_64-run legacy-i386 legacy-i386-debug legacy-i386-run clean manifest dist structure
 
 all: x86_64-iso
 
@@ -17,6 +17,12 @@ check-tools: x86_64-iso-check-tools
 
 check-x86_64:
 	./scripts/check-x86_64.sh
+
+check-x86_64-uefi:
+	./scripts/check-x86_64-uefi.sh
+
+production-check:
+	./scripts/check-production-readiness.sh
 
 x86_64-info:
 	@echo "Liam_OS x86_64 is the active development target."

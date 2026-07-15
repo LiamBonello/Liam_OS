@@ -34,6 +34,7 @@ require_tool wc
 
 cd "$ROOT"
 make check
+make check-x86_64-uefi
 
 mkdir -p "$DIST"
 cp "$ISO_SRC" "$ISO_OUT"
@@ -61,7 +62,8 @@ cp "$ISO_SRC" "$USB_OUT"
   printf '%s\n' ""
   printf '%s\n' "Validation:"
   printf '%s\n' "- make check passed before these artifacts were copied"
-  printf '%s\n' "- The current boot path is BIOS/GRUB multiboot2; native UEFI boot is not implemented"
+  printf '%s\n' "- make check-x86_64-uefi passed before these artifacts were copied"
+  printf '%s\n' "- The current boot paths are BIOS/CSM GRUB multiboot2 and UEFI GRUB multiboot2"
   printf '%s\n' "- See USB_INSTALL.md before writing a physical pendrive"
 } > "$MANIFEST"
 
