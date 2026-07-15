@@ -38,6 +38,13 @@ struct x86_64_storage_hw_state {
     u32 nvme_discovery_ready;
     u32 block_driver_ready;
     u32 persistent_ready;
+    u32 xhci_controller_found;
+    u32 xhci_bar0_raw;
+    u32 xhci_bar1_raw;
+    u32 xhci_bar0_memory;
+    u32 xhci_bar0_64bit;
+    u64 xhci_mmio_base;
+    u32 xhci_mmio_bar_ready;
 };
 
 struct x86_64_audio_runtime_status {

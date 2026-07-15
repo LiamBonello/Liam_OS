@@ -1389,6 +1389,13 @@ void x86_64_storage_hw_init(struct x86_64_storage_hw_state *state,
     state->nvme_discovery_ready = 0U;
     state->block_driver_ready = 0U;
     state->persistent_ready = 0U;
+    state->xhci_controller_found = 0U;
+    state->xhci_bar0_raw = 0U;
+    state->xhci_bar1_raw = 0U;
+    state->xhci_bar0_memory = 0U;
+    state->xhci_bar0_64bit = 0U;
+    state->xhci_mmio_base = 0ULL;
+    state->xhci_mmio_bar_ready = 0U;
 
     if (pci_state == 0)
     {
@@ -1431,6 +1438,19 @@ void x86_64_storage_hw_init(struct x86_64_storage_hw_state *state,
         }
     }
 
+    if (pci_state->first_xhci_found != 0U)
+    {
+        state->xhci_controller_found = 1U;
+        state->xhci_bar0_raw = pci_state->first_xhci.bar0;
+        state->xhci_bar1_raw = pci_state->first_xhci.bar1;
+        state->xhci_bar0_memory = ahci_bar_is_memory(state->xhci_bar0_raw);
+        state->xhci_bar0_64bit = bar_is_64bit_memory(state->xhci_bar0_raw);
+        state->xhci_mmio_base = pci_state->usb_xhci_mmio_base;
+        state->xhci_mmio_bar_ready =
+            ((state->xhci_bar0_memory != 0U) &&
+             (state->xhci_mmio_base != 0ULL)) ? 1U : 0U;
+    }
+
     state->initialized = 1U;
     x86_64_storage_hw_publish_state(state);
 }
@@ -1463,6 +1483,7 @@ void x86_64_storage_hw_apply_ahci_mapping(struct x86_64_storage_hw_state *state,
     }
 
     x86_64_pci_apply_e1000_mmio_mapping(builder);
+    x86_64_pci_apply_xhci_mmio_mapping(builder);
     audio_apply_mapping_and_report(builder);
     x86_64_storage_hw_publish_state(state);
 }

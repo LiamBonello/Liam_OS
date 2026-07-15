@@ -110,6 +110,29 @@ struct x86_64_pci_state {
     u32 usb_hid_foundation_ready;
     u32 usb_hid_boot_keyboard_ready;
     u32 usb_hid_boot_mouse_ready;
+    u32 usb_xhci_bar0_memory;
+    u32 usb_xhci_bar0_64bit;
+    u64 usb_xhci_mmio_base;
+    u32 usb_xhci_bar1_raw;
+    u32 usb_xhci_memory_space_enabled;
+    u32 usb_xhci_bus_master_enabled;
+    u64 usb_xhci_mmio_virtual_address;
+    u32 usb_xhci_mmio_mapped;
+    u32 usb_xhci_register_mmio_ready;
+    u32 usb_xhci_registers_read;
+    u32 usb_xhci_cap_length;
+    u32 usb_xhci_hci_version;
+    u32 usb_xhci_hcs_params1;
+    u32 usb_xhci_hcs_params2;
+    u32 usb_xhci_hcc_params1;
+    u32 usb_xhci_max_slots;
+    u32 usb_xhci_max_ports;
+    u32 usb_xhci_scratchpad_buffers;
+    u32 usb_xhci_context_size_64;
+    u32 usb_xhci_usb_command;
+    u32 usb_xhci_usb_status;
+    u32 usb_xhci_operational_ready;
+    u32 usb_xhci_register_foundation_ready;
     struct x86_64_pci_device_ref first_ahci;
     struct x86_64_pci_device_ref first_nvme;
     struct x86_64_pci_device_ref first_network;
@@ -121,6 +144,7 @@ struct x86_64_pci_state {
 
 void x86_64_pci_scan(struct x86_64_pci_state *state);
 void x86_64_pci_apply_e1000_mmio_mapping(const struct x86_64_paging_builder_state *builder);
+void x86_64_pci_apply_xhci_mmio_mapping(const struct x86_64_paging_builder_state *builder);
 const struct x86_64_pci_state *x86_64_pci_get_state(void);
 
 #endif

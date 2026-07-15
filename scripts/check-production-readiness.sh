@@ -28,6 +28,7 @@ check_file() {
 cd "$ROOT"
 
 check_file "dist/liam_os_x86_64_usb.img" "checked USB boot image exists in dist/"
+check_file "dist/liam_os_x86_64_installed.img" "checked installed-disk image exists in dist/"
 check_file "dist/SHA256SUMS" "release checksums exist"
 check_file "USB_INSTALL.md" "USB install instructions exist"
 check_file "PRODUCTION_READINESS.md" "production readiness matrix exists"
@@ -63,7 +64,13 @@ else
   fail "native UEFI boot path is present"
 fi
 
-fail "safe installer can install to a blank QEMU disk image"
+if [ -f "dist/liam_os_x86_64_installed.img" ]; then
+  pass "host-built installed UEFI disk image is present"
+else
+  fail "host-built installed UEFI disk image is present"
+fi
+
+fail "interactive safe installer can install to a blank QEMU disk image"
 fail "persistent boot/system volume is mounted and repairable"
 fail "full USB HID keyboard and pointer input is implemented"
 fail "saved user context and resumable services pass smoke coverage"

@@ -7,6 +7,7 @@ DIST="$ROOT/dist"
 ISO_SRC="$CORE/build/x86_64/liam_os_x86_64.iso"
 ISO_OUT="$DIST/liam_os_x86_64.iso"
 USB_OUT="$DIST/liam_os_x86_64_usb.img"
+INSTALLED_OUT="$DIST/liam_os_x86_64_installed.img"
 CHECKSUMS="$DIST/SHA256SUMS"
 MANIFEST="$DIST/liam_os_x86_64_release.txt"
 
@@ -35,6 +36,7 @@ require_tool wc
 cd "$ROOT"
 make check
 make check-x86_64-uefi
+make check-x86_64-installed-disk
 
 mkdir -p "$DIST"
 cp "$ISO_SRC" "$ISO_OUT"
@@ -45,6 +47,7 @@ cp "$ISO_SRC" "$USB_OUT"
   {
     hash_file "liam_os_x86_64.iso"
     hash_file "liam_os_x86_64_usb.img"
+    hash_file "liam_os_x86_64_installed.img"
   }
 ) > "$CHECKSUMS"
 
@@ -55,14 +58,16 @@ cp "$ISO_SRC" "$USB_OUT"
   printf '%s\n' "Artifacts:"
   printf '%s\n' "- liam_os_x86_64.iso: GRUB rescue ISO for optical/VM boot and USB writing tools"
   printf '%s\n' "- liam_os_x86_64_usb.img: byte-identical hybrid image copy for raw pendrive writing"
-  printf '%s\n' "- SHA256SUMS: checksum file for both boot artifacts"
+  printf '%s\n' "- liam_os_x86_64_installed.img: non-destructive QEMU-validated UEFI installed-disk image"
+  printf '%s\n' "- SHA256SUMS: checksum file for boot artifacts"
   printf '%s\n' ""
   printf '%s\n' "Sizes:"
-  (cd "$DIST" && wc -c liam_os_x86_64.iso liam_os_x86_64_usb.img)
+  (cd "$DIST" && wc -c liam_os_x86_64.iso liam_os_x86_64_usb.img liam_os_x86_64_installed.img)
   printf '%s\n' ""
   printf '%s\n' "Validation:"
   printf '%s\n' "- make check passed before these artifacts were copied"
   printf '%s\n' "- make check-x86_64-uefi passed before these artifacts were copied"
+  printf '%s\n' "- make check-x86_64-installed-disk passed before these artifacts were copied"
   printf '%s\n' "- The current boot paths are BIOS/CSM GRUB multiboot2 and UEFI GRUB multiboot2"
   printf '%s\n' "- See USB_INSTALL.md before writing a physical pendrive"
 } > "$MANIFEST"
@@ -71,3 +76,4 @@ printf '%s\n' "$MANIFEST"
 printf '%s\n' "$CHECKSUMS"
 printf '%s\n' "$ISO_OUT"
 printf '%s\n' "$USB_OUT"
+printf '%s\n' "$INSTALLED_OUT"

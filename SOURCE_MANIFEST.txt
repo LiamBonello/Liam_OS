@@ -194,9 +194,11 @@
 ./core/userland/x86_64/timed/timed.asm
 ./core/userland/x86_64/windowd-service/windowd-service.asm
 ./core/userland/x86_64/windowd/windowd.asm
+./scripts/build-x86_64-installed-image.sh
 ./scripts/build-x86_64-release.sh
 ./scripts/check-core.sh
 ./scripts/check-production-readiness.sh
+./scripts/check-x86_64-installed-disk.sh
 ./scripts/check-x86_64-uefi.sh
 ./scripts/check-x86_64.sh
 ./scripts/package-source.sh

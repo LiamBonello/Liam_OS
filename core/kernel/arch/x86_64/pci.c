@@ -38,6 +38,14 @@
     (X86_64_PCI_COMMAND_IO_SPACE | X86_64_PCI_COMMAND_MEMORY_SPACE | X86_64_PCI_COMMAND_BUS_MASTER)
 #define X86_64_PCI_COMMAND_NVME_REQUIRED \
     (X86_64_PCI_COMMAND_MEMORY_SPACE | X86_64_PCI_COMMAND_BUS_MASTER)
+#define X86_64_PCI_COMMAND_XHCI_REQUIRED \
+    (X86_64_PCI_COMMAND_MEMORY_SPACE | X86_64_PCI_COMMAND_BUS_MASTER)
+#define X86_64_XHCI_CAP_CAPLENGTH 0x00U
+#define X86_64_XHCI_CAP_HCSPARAMS1 0x04U
+#define X86_64_XHCI_CAP_HCSPARAMS2 0x08U
+#define X86_64_XHCI_CAP_HCCPARAMS1 0x10U
+#define X86_64_XHCI_OP_USBCMD 0x00U
+#define X86_64_XHCI_OP_USBSTS 0x04U
 #define X86_64_E1000_REG_CTRL 0x0000U
 #define X86_64_E1000_REG_RCTL 0x0100U
 #define X86_64_E1000_REG_TCTL 0x0400U
@@ -202,6 +210,15 @@ static u32 enable_nvme_command(u32 bus, u32 device, u32 function, u32 command_st
     return pci_read32(bus, device, function, 0x04U);
 }
 
+static u32 enable_xhci_command(u32 bus, u32 device, u32 function, u32 command_status)
+{
+    u32 command = command_status & 0xFFFFU;
+    u32 status = command_status & 0xFFFF0000U;
+    command |= X86_64_PCI_COMMAND_XHCI_REQUIRED;
+    pci_write32(bus, device, function, 0x04U, status | command);
+    return pci_read32(bus, device, function, 0x04U);
+}
+
 static void clear_device_ref(struct x86_64_pci_device_ref *device)
 {
     device->bus = 0U;
@@ -280,6 +297,17 @@ static u32 pci_bar_is_prefetchable(u32 bar)
 {
     return ((pci_bar_is_mmio(bar) != 0U) &&
             ((bar & X86_64_PCI_BAR_PREFETCHABLE) != 0U)) ? 1U : 0U;
+}
+
+static u64 pci_bar64_mmio_base(u32 bar0, u32 bar1)
+{
+    u64 low = (u64)pci_bar_mmio_base(bar0);
+
+    if (pci_bar_is_64bit(bar0) == 0U) {
+        return low;
+    }
+
+    return low | ((u64)bar1 << 32U);
 }
 
 static u32 pci_device_is_e1000(u32 id)
@@ -438,6 +466,8 @@ static void inspect_usb_function(struct x86_64_pci_state *state,
                                  u32 bar5,
                                  u32 interrupt_reg)
 {
+    u32 enabled_command_status = command_status;
+
     state->usb_controllers++;
 
     if (state->first_usb_found == 0U) {
@@ -462,6 +492,7 @@ static void inspect_usb_function(struct x86_64_pci_state *state,
     } else if (prog_if == X86_64_PCI_USB_EHCI) {
         state->usb_ehci_controllers++;
     } else if (prog_if == X86_64_PCI_USB_XHCI) {
+        enabled_command_status = enable_xhci_command(bus, device, function, command_status);
         state->usb_xhci_controllers++;
         if (state->first_xhci_found == 0U) {
             store_device_ref(&state->first_xhci,
@@ -469,7 +500,7 @@ static void inspect_usb_function(struct x86_64_pci_state *state,
                              device,
                              function,
                              id,
-                             command_status,
+                             enabled_command_status,
                              class_reg,
                              bar0,
                              bar1,
@@ -478,6 +509,18 @@ static void inspect_usb_function(struct x86_64_pci_state *state,
             state->first_xhci_found = 1U;
         }
     }
+}
+
+static u32 xhci_mmio_read32(u64 mmio_base, u32 register_offset)
+{
+    volatile const u32 *register32 = (volatile const u32 *)(mmio_base + (u64)register_offset);
+    return *register32;
+}
+
+static u8 xhci_mmio_read8(u64 mmio_base, u32 register_offset)
+{
+    volatile const u8 *register8 = (volatile const u8 *)(mmio_base + (u64)register_offset);
+    return *register8;
 }
 
 static void inspect_function(struct x86_64_pci_state *state,
@@ -990,6 +1033,98 @@ static void finalize_network_state(struct x86_64_pci_state *state)
     refresh_network_driver_ready(state);
 }
 
+static void refresh_xhci_foundation_ready(struct x86_64_pci_state *state)
+{
+    state->usb_xhci_operational_ready =
+        ((state->usb_xhci_mmio_mapped != 0U) &&
+         (state->usb_xhci_registers_read != 0U) &&
+         (state->usb_xhci_cap_length >= 0x20U) &&
+         (state->usb_xhci_cap_length <= 0x100U)) ? 1U : 0U;
+
+    state->usb_xhci_register_foundation_ready =
+        ((state->usb_xhci_operational_ready != 0U) &&
+         (state->usb_xhci_hci_version != 0U) &&
+         (state->usb_xhci_max_slots != 0U) &&
+         (state->usb_xhci_max_ports != 0U)) ? 1U : 0U;
+
+    state->usb_hid_foundation_ready =
+        ((state->initialized != 0U) &&
+         (state->config_io_ready != 0U) &&
+         (state->first_xhci_found != 0U) &&
+         (state->usb_xhci_register_foundation_ready != 0U)) ? 1U : 0U;
+}
+
+static void probe_xhci_mmio_registers(struct x86_64_pci_state *state)
+{
+    u32 cap_hciversion;
+
+    if ((state->usb_xhci_mmio_virtual_address == 0ULL) ||
+        (state->usb_xhci_mmio_mapped == 0U) ||
+        (state->usb_xhci_memory_space_enabled == 0U)) {
+        refresh_xhci_foundation_ready(state);
+        return;
+    }
+
+    state->usb_xhci_register_mmio_ready = 1U;
+    state->usb_xhci_cap_length =
+        (u32)xhci_mmio_read8(state->usb_xhci_mmio_virtual_address,
+                             X86_64_XHCI_CAP_CAPLENGTH);
+    cap_hciversion =
+        xhci_mmio_read32(state->usb_xhci_mmio_virtual_address,
+                         X86_64_XHCI_CAP_CAPLENGTH);
+    state->usb_xhci_hci_version = (cap_hciversion >> 16U) & 0xFFFFU;
+    state->usb_xhci_hcs_params1 =
+        xhci_mmio_read32(state->usb_xhci_mmio_virtual_address,
+                         X86_64_XHCI_CAP_HCSPARAMS1);
+    state->usb_xhci_hcs_params2 =
+        xhci_mmio_read32(state->usb_xhci_mmio_virtual_address,
+                         X86_64_XHCI_CAP_HCSPARAMS2);
+    state->usb_xhci_hcc_params1 =
+        xhci_mmio_read32(state->usb_xhci_mmio_virtual_address,
+                         X86_64_XHCI_CAP_HCCPARAMS1);
+    state->usb_xhci_max_slots = state->usb_xhci_hcs_params1 & 0xFFU;
+    state->usb_xhci_max_ports = (state->usb_xhci_hcs_params1 >> 24U) & 0xFFU;
+    state->usb_xhci_scratchpad_buffers =
+        (((state->usb_xhci_hcs_params2 >> 21U) & 0x1FU) << 5U) |
+        ((state->usb_xhci_hcs_params2 >> 27U) & 0x1FU);
+    state->usb_xhci_context_size_64 =
+        ((state->usb_xhci_hcc_params1 & (1U << 2U)) != 0U) ? 1U : 0U;
+
+    if ((state->usb_xhci_cap_length >= 0x20U) &&
+        (state->usb_xhci_cap_length <= 0x100U)) {
+        u64 operational = state->usb_xhci_mmio_virtual_address +
+                          (u64)state->usb_xhci_cap_length;
+        state->usb_xhci_usb_command =
+            xhci_mmio_read32(operational, X86_64_XHCI_OP_USBCMD);
+        state->usb_xhci_usb_status =
+            xhci_mmio_read32(operational, X86_64_XHCI_OP_USBSTS);
+    }
+
+    state->usb_xhci_registers_read = 1U;
+    refresh_xhci_foundation_ready(state);
+}
+
+static void finalize_xhci_state(struct x86_64_pci_state *state)
+{
+    const struct x86_64_pci_device_ref *device = &state->first_xhci;
+
+    if (state->first_xhci_found == 0U) {
+        refresh_xhci_foundation_ready(state);
+        return;
+    }
+
+    state->usb_xhci_bar0_memory = pci_bar_is_mmio(device->bar0);
+    state->usb_xhci_bar0_64bit = pci_bar_is_64bit(device->bar0);
+    state->usb_xhci_mmio_base =
+        pci_bar64_mmio_base(device->bar0, device->bar1);
+    state->usb_xhci_bar1_raw = device->bar1;
+    state->usb_xhci_memory_space_enabled =
+        ((device->command & X86_64_PCI_COMMAND_MEMORY_SPACE) != 0U) ? 1U : 0U;
+    state->usb_xhci_bus_master_enabled =
+        ((device->command & X86_64_PCI_COMMAND_BUS_MASTER) != 0U) ? 1U : 0U;
+    refresh_xhci_foundation_ready(state);
+}
+
 static void report_network_foundation(const struct x86_64_pci_state *state)
 {
     x86_64_serial_write_line("x86_64 network foundation online");
@@ -1069,6 +1204,30 @@ static void report_usb_hid_foundation(const struct x86_64_pci_state *state)
     x86_64_serial_write_u32("USB HID xHCI controllers: ", state->usb_xhci_controllers);
     x86_64_serial_write_u32("USB HID controller found: ", state->first_usb_found);
     x86_64_serial_write_u32("USB HID xHCI ready: ", state->first_xhci_found);
+    x86_64_serial_write_hex32("USB HID xHCI BAR0 raw: 0x", state->first_xhci.bar0);
+    x86_64_serial_write_hex32("USB HID xHCI BAR1 raw: 0x", state->usb_xhci_bar1_raw);
+    x86_64_serial_write_u32("USB HID xHCI BAR0 memory: ", state->usb_xhci_bar0_memory);
+    x86_64_serial_write_u32("USB HID xHCI BAR0 64-bit: ", state->usb_xhci_bar0_64bit);
+    x86_64_serial_write_hex64("USB HID xHCI MMIO base: 0x", state->usb_xhci_mmio_base);
+    x86_64_serial_write_hex64("USB HID xHCI MMIO virtual: 0x", state->usb_xhci_mmio_virtual_address);
+    x86_64_serial_write_u32("USB HID xHCI memory space enabled: ", state->usb_xhci_memory_space_enabled);
+    x86_64_serial_write_u32("USB HID xHCI bus master enabled: ", state->usb_xhci_bus_master_enabled);
+    x86_64_serial_write_u32("USB HID xHCI MMIO mapped: ", state->usb_xhci_mmio_mapped);
+    x86_64_serial_write_u32("USB HID xHCI register MMIO ready: ", state->usb_xhci_register_mmio_ready);
+    x86_64_serial_write_u32("USB HID xHCI registers read: ", state->usb_xhci_registers_read);
+    x86_64_serial_write_u32("USB HID xHCI capability length: ", state->usb_xhci_cap_length);
+    x86_64_serial_write_hex32("USB HID xHCI version: 0x", state->usb_xhci_hci_version);
+    x86_64_serial_write_hex32("USB HID xHCI HCSPARAMS1: 0x", state->usb_xhci_hcs_params1);
+    x86_64_serial_write_hex32("USB HID xHCI HCSPARAMS2: 0x", state->usb_xhci_hcs_params2);
+    x86_64_serial_write_hex32("USB HID xHCI HCCPARAMS1: 0x", state->usb_xhci_hcc_params1);
+    x86_64_serial_write_u32("USB HID xHCI max slots: ", state->usb_xhci_max_slots);
+    x86_64_serial_write_u32("USB HID xHCI max ports: ", state->usb_xhci_max_ports);
+    x86_64_serial_write_u32("USB HID xHCI scratchpad buffers: ", state->usb_xhci_scratchpad_buffers);
+    x86_64_serial_write_u32("USB HID xHCI 64-byte context: ", state->usb_xhci_context_size_64);
+    x86_64_serial_write_hex32("USB HID xHCI USBCMD: 0x", state->usb_xhci_usb_command);
+    x86_64_serial_write_hex32("USB HID xHCI USBSTS: 0x", state->usb_xhci_usb_status);
+    x86_64_serial_write_u32("USB HID xHCI operational ready: ", state->usb_xhci_operational_ready);
+    x86_64_serial_write_u32("USB HID xHCI register foundation ready: ", state->usb_xhci_register_foundation_ready);
     x86_64_serial_write_u32("USB HID boot keyboard path ready: ", state->usb_hid_boot_keyboard_ready);
     x86_64_serial_write_u32("USB HID boot mouse path ready: ", state->usb_hid_boot_mouse_ready);
     x86_64_serial_write_u32("USB HID driver foundation ready: ", state->usb_hid_foundation_ready);
@@ -1166,6 +1325,29 @@ void x86_64_pci_scan(struct x86_64_pci_state *state)
     state->usb_hid_foundation_ready = 0U;
     state->usb_hid_boot_keyboard_ready = 0U;
     state->usb_hid_boot_mouse_ready = 0U;
+    state->usb_xhci_bar0_memory = 0U;
+    state->usb_xhci_bar0_64bit = 0U;
+    state->usb_xhci_mmio_base = 0ULL;
+    state->usb_xhci_bar1_raw = 0U;
+    state->usb_xhci_memory_space_enabled = 0U;
+    state->usb_xhci_bus_master_enabled = 0U;
+    state->usb_xhci_mmio_virtual_address = 0ULL;
+    state->usb_xhci_mmio_mapped = 0U;
+    state->usb_xhci_register_mmio_ready = 0U;
+    state->usb_xhci_registers_read = 0U;
+    state->usb_xhci_cap_length = 0U;
+    state->usb_xhci_hci_version = 0U;
+    state->usb_xhci_hcs_params1 = 0U;
+    state->usb_xhci_hcs_params2 = 0U;
+    state->usb_xhci_hcc_params1 = 0U;
+    state->usb_xhci_max_slots = 0U;
+    state->usb_xhci_max_ports = 0U;
+    state->usb_xhci_scratchpad_buffers = 0U;
+    state->usb_xhci_context_size_64 = 0U;
+    state->usb_xhci_usb_command = 0U;
+    state->usb_xhci_usb_status = 0U;
+    state->usb_xhci_operational_ready = 0U;
+    state->usb_xhci_register_foundation_ready = 0U;
     clear_device_ref(&state->first_ahci);
     clear_device_ref(&state->first_nvme);
     clear_device_ref(&state->first_network);
@@ -1202,12 +1384,7 @@ void x86_64_pci_scan(struct x86_64_pci_state *state)
 
     state->initialized = 1U;
     finalize_network_state(state);
-    state->usb_hid_boot_keyboard_ready = (state->usb_controllers != 0U) ? 1U : 0U;
-    state->usb_hid_boot_mouse_ready = (state->usb_controllers != 0U) ? 1U : 0U;
-    state->usb_hid_foundation_ready =
-        ((state->initialized != 0U) &&
-         (state->config_io_ready != 0U) &&
-         (state->usb_controllers != 0U)) ? 1U : 0U;
+    finalize_xhci_state(state);
 
     report_network_foundation(state);
     report_usb_hid_foundation(state);
@@ -1240,6 +1417,33 @@ void x86_64_pci_apply_e1000_mmio_mapping(const struct x86_64_paging_builder_stat
 
     probe_e1000_mmio_registers(state);
     report_network_foundation(state);
+    published_pci_state = *state;
+}
+
+void x86_64_pci_apply_xhci_mmio_mapping(const struct x86_64_paging_builder_state *builder)
+{
+    struct x86_64_pci_state *state = last_pci_scan_state;
+    u64 xhci_physical_base;
+
+    if ((state == 0) || (builder == 0) || (state->first_xhci_found == 0U)) {
+        return;
+    }
+
+    xhci_physical_base = state->usb_xhci_mmio_base;
+    if ((state->usb_xhci_bar0_memory != 0U) &&
+        (xhci_physical_base != 0ULL) &&
+        (builder->ahci_mmio_mapped != 0U) &&
+        (builder->ahci_mmio_physical_base <= xhci_physical_base) &&
+        (xhci_physical_base <
+         (builder->ahci_mmio_physical_base + builder->ahci_mmio_bytes))) {
+        state->usb_xhci_mmio_virtual_address =
+            builder->ahci_mmio_virtual_base +
+            (xhci_physical_base - builder->ahci_mmio_physical_base);
+        state->usb_xhci_mmio_mapped = 1U;
+    }
+
+    probe_xhci_mmio_registers(state);
+    report_usb_hid_foundation(state);
     published_pci_state = *state;
 }
 

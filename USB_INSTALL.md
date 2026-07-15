@@ -12,10 +12,12 @@ That target runs the full x86_64 smoke test before copying release artifacts int
 
 - `dist/liam_os_x86_64.iso`
 - `dist/liam_os_x86_64_usb.img`
+- `dist/liam_os_x86_64_installed.img`
 - `dist/SHA256SUMS`
 - `dist/liam_os_x86_64_release.txt`
 
 `liam_os_x86_64_usb.img` is a byte-identical copy of the GRUB hybrid ISO with an image extension for raw USB-writing tools.
+`liam_os_x86_64_installed.img` is a non-destructive UEFI installed-disk image for QEMU validation and installer-path development; it is not a physical-disk installer.
 
 ## Write To A Pendrive
 
@@ -35,7 +37,7 @@ Replace `/dev/sdX` with the whole USB device, not a partition such as `/dev/sdX1
 
 - Boot modes: BIOS/CSM GRUB multiboot2 and UEFI GRUB multiboot2.
 - Storage: embedded read-only VFS, volatile session storage, AHCI/NVMe smoke-level hardware coverage, and LiamFS as the current persistent configuration store.
-- Input: PS/2 keyboard/mouse path plus USB HID controller enumeration; full USB HID report handling is not complete.
+- Input: PS/2 keyboard/mouse path plus xHCI PCI/MMIO register probing; full USB HID descriptor/report handling is not complete.
 - Scheduling: cooperative checkpoint diagnostics exist; saved user context, resumable services, and timer-driven preemption are still active kernel milestones.
 
-For QEMU validation, `make check` and `make check-x86_64-uefi` are the canonical boot gates.
+For QEMU validation, `make check`, `make check-x86_64-uefi`, and `make check-x86_64-installed-disk` are the canonical boot gates.

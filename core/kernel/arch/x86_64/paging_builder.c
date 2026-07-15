@@ -525,6 +525,16 @@ void x86_64_paging_builder_init(struct x86_64_paging_builder_state *state,
             }
         }
 
+        if (storage_hw->xhci_mmio_bar_ready != 0U) {
+            u64 xhci_end = storage_hw->xhci_mmio_base + X86_64_PAGE_SIZE;
+            if ((mmio_low == 0ULL) || (storage_hw->xhci_mmio_base < mmio_low)) {
+                mmio_low = storage_hw->xhci_mmio_base;
+            }
+            if (xhci_end > mmio_high) {
+                mmio_high = xhci_end;
+            }
+        }
+
         state->ahci_mmio_physical_base = align_down_huge(mmio_low);
         state->ahci_mmio_bytes = align_up_huge(mmio_high) - state->ahci_mmio_physical_base;
         state->ahci_mmio_virtual_address =

@@ -4,9 +4,9 @@ This file is the hard gate for turning Liam_OS from a bootable research OS into 
 
 ## Current Release Level
 
-**Status: live USB developer preview.**
+**Status: live USB and QEMU installed-disk developer preview.**
 
-The project can build and validate BIOS/CSM and UEFI x86_64 GRUB boot paths. It is not yet a safe replacement OS for a laptop's internal disk.
+The project can build and validate BIOS/CSM and UEFI x86_64 GRUB boot paths plus a non-destructive UEFI installed-disk image. It is not yet a safe replacement OS for a laptop's internal disk.
 
 ## Required Gates
 
@@ -14,9 +14,10 @@ The project can build and validate BIOS/CSM and UEFI x86_64 GRUB boot paths. It 
 | --- | --- | --- |
 | BIOS/CSM USB boot | Passing | Keep covered by `make x86_64-release` |
 | Native UEFI boot | Passing | Keep covered by `make check-x86_64-uefi` |
+| UEFI installed-disk image | Passing | Keep covered by `make check-x86_64-installed-disk`; this is not a physical installer |
 | Safe installer | Blocked | Create a non-destructive installer first, then an explicit whole-disk installer with confirmation and rollback notes |
 | Persistent system volume | Partial | Promote LiamFS from smoke/config store to a mounted boot volume with repair tooling |
-| Keyboard and mouse | Partial | Complete USB HID report parsing; PS/2 is not enough for modern laptops |
+| Keyboard and mouse | Partial | xHCI PCI/MMIO probing is covered; complete USB HID descriptor/report parsing and event delivery |
 | Scheduler | Partial | Saved user context, resumable services, and timer-driven preemption must pass smoke tests |
 | Graphics | Partial | Framebuffer works; mode setting, acceleration, multi-display, and power handling are not complete |
 | Storage drivers | Partial | AHCI/NVMe smoke coverage exists; production needs broader hardware handling and error recovery |
@@ -28,19 +29,20 @@ The project can build and validate BIOS/CSM and UEFI x86_64 GRUB boot paths. It 
 
 ## Ordered Implementation Path
 
-1. Full USB keyboard and pointer input.
+1. Full USB keyboard and pointer input: xHCI register probing is present; next is command/event rings, port/device enumeration, HID descriptor parsing, interrupt transfers, and event delivery.
 2. Saved user context and resumable services.
 3. Timer-driven preemption.
 4. Persistent boot volume and recovery checks.
-5. Installer that can target a blank disk image in QEMU.
+5. Interactive installer that can target a blank disk image in QEMU.
 6. Installer that can target a physical disk only with explicit destructive confirmation.
 7. Laptop basics: ACPI power, battery, shutdown/reboot, storage error handling, and broader input devices.
 8. Daily-use shell and app layer.
 
 ## Release Commands
 
-- `make x86_64-release`: builds the checked BIOS/CSM and UEFI live USB release.
+- `make x86_64-release`: builds the checked BIOS/CSM live USB, UEFI live USB, and QEMU installed-disk release artifacts.
 - `make check-x86_64-uefi`: validates the UEFI GRUB boot path under OVMF.
+- `make check-x86_64-installed-disk`: validates the non-destructive UEFI installed-disk image under OVMF.
 - `make production-check`: reports the current replacement-OS blockers.
 
 No release should be described as a Windows/macOS replacement until `make production-check` passes.
