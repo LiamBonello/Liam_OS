@@ -846,7 +846,7 @@ u32 x86_64_process_save_user_context(u32 pid,
                  ((u64)process->user_code_page_count * X86_64_USER_PAGE_BYTES))) ||
         (rsp < process->user_stack_virtual) ||
         (rsp >= X86_64_USER_STACK_TOP) ||
-        (is_aligned_u64(rsp, X86_64_PROCESS_USER_STACK_ALIGNMENT) == 0U) ||
+        ((rsp & 7ULL) != 0ULL) ||
         ((rflags & 0x200ULL) == 0ULL) ||
         (process->cr3 == 0ULL)) {
         return 0U;
@@ -1275,7 +1275,8 @@ u64 x86_64_process_snapshot(char *buffer, u64 size)
     return (offset < size) ? offset : (size - 1ULL);
 }
 
-u32 x86_64_process_prepare_next_user(struct x86_64_user_schedule_state *state)
+static u32 prepare_user_schedule_state(struct x86_64_process *process,
+                                       struct x86_64_user_schedule_state *state)
 {
     if (state == (struct x86_64_user_schedule_state *)0) {
         return 0U;
@@ -1284,11 +1285,6 @@ u32 x86_64_process_prepare_next_user(struct x86_64_user_schedule_state *state)
     clear_bytes(state, sizeof(*state));
     state->initialized = 1U;
 
-    if (process_state.initialized == 0U) {
-        return 0U;
-    }
-
-    struct x86_64_process *process = find_next_ready_user_process();
     if (process == (struct x86_64_process *)0) {
         return 0U;
     }
@@ -1310,6 +1306,21 @@ u32 x86_64_process_prepare_next_user(struct x86_64_user_schedule_state *state)
         state->saved_rip = process->saved_context.rip;
         state->saved_rsp = process->saved_context.rsp;
         state->saved_rflags = process->saved_context.rflags;
+        state->saved_rax = process->saved_context.rax;
+        state->saved_rbx = process->saved_context.rbx;
+        state->saved_rcx = process->saved_context.rcx;
+        state->saved_rdx = process->saved_context.rdx;
+        state->saved_rbp = process->saved_context.rbp;
+        state->saved_rsi = process->saved_context.rsi;
+        state->saved_rdi = process->saved_context.rdi;
+        state->saved_r8 = process->saved_context.r8;
+        state->saved_r9 = process->saved_context.r9;
+        state->saved_r10 = process->saved_context.r10;
+        state->saved_r11 = process->saved_context.r11;
+        state->saved_r12 = process->saved_context.r12;
+        state->saved_r13 = process->saved_context.r13;
+        state->saved_r14 = process->saved_context.r14;
+        state->saved_r15 = process->saved_context.r15;
     } else {
         state->user_entry = process->user_entry;
         state->user_rsp = X86_64_USER_STACK_TOP - X86_64_PROCESS_USER_STACK_ALIGNMENT;
@@ -1324,7 +1335,7 @@ u32 x86_64_process_prepare_next_user(struct x86_64_user_schedule_state *state)
     state->stack_valid =
         ((state->user_rsp >= process->user_stack_virtual) &&
          (state->user_rsp < X86_64_USER_STACK_TOP) &&
-         (is_aligned_u64(state->user_rsp, X86_64_PROCESS_USER_STACK_ALIGNMENT) != 0U)) ? 1U : 0U;
+         ((state->user_rsp & 7ULL) == 0ULL)) ? 1U : 0U;
     state->cr3_valid =
         ((state->cr3 != 0ULL) &&
          (is_aligned_u64(state->cr3, X86_64_USER_PAGE_BYTES) != 0U)) ? 1U : 0U;
@@ -1360,6 +1371,32 @@ u32 x86_64_process_prepare_next_user(struct x86_64_user_schedule_state *state)
     process_state.scheduled_saved_rflags = state->saved_rflags;
 
     return state->scheduler_ok;
+}
+
+u32 x86_64_process_prepare_next_user(struct x86_64_user_schedule_state *state)
+{
+    if (process_state.initialized == 0U) {
+        if (state != (struct x86_64_user_schedule_state *)0) {
+            clear_bytes(state, sizeof(*state));
+            state->initialized = 1U;
+        }
+        return 0U;
+    }
+
+    return prepare_user_schedule_state(find_next_ready_user_process(), state);
+}
+
+u32 x86_64_process_prepare_user_by_pid(u32 pid, struct x86_64_user_schedule_state *state)
+{
+    if (process_state.initialized == 0U) {
+        if (state != (struct x86_64_user_schedule_state *)0) {
+            clear_bytes(state, sizeof(*state));
+            state->initialized = 1U;
+        }
+        return 0U;
+    }
+
+    return prepare_user_schedule_state(find_process_by_pid(pid), state);
 }
 
 u32 x86_64_process_run_next_ready(void)

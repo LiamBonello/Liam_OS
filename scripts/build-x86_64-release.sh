@@ -69,7 +69,6 @@ cp "$ISO_SRC" "$USB_OUT"
   printf '%s\n' "- make check-x86_64-uefi passed before these artifacts were copied"
   printf '%s\n' "- make check-x86_64-installed-disk passed before these artifacts were copied"
   printf '%s\n' "- The current boot paths are BIOS/CSM GRUB multiboot2 and UEFI GRUB multiboot2"
-  printf '%s\n' "- See USB_INSTALL.md before writing a physical pendrive"
 } > "$MANIFEST"
 
 printf '%s\n' "$MANIFEST"

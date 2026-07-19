@@ -237,7 +237,6 @@ x86_64-info:
 	@echo "Artifacts: $(X86_64_KERNEL), $(X86_64_ISO), and $(X86_64_USB_IMAGE)"
 	@echo "Optional self-test targets: make x86_64-exception-test-iso and make x86_64-exception-test-run"
 	@echo "Interactive x86_64 serial I/O is routed to the terminal by make x86_64-run."
-	@echo "See: kernel/arch/x86_64/README.md for the current milestone plan."
 
 x86_64-kernel: x86_64-check-tools $(X86_64_KERNEL)
 	@echo "Built x86_64 kernel artifact: $(X86_64_KERNEL)"

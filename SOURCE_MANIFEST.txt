@@ -1,13 +1,10 @@
 ./.gitignore
 ./Makefile
-./PRODUCTION_READINESS.md
 ./SOURCE_MANIFEST.txt
-./USB_INSTALL.md
 ./core/Makefile
 ./core/boot/grub-x86_64-exception-test.cfg
 ./core/boot/grub-x86_64.cfg
 ./core/boot/grub.cfg
-./core/kernel/arch/README.md
 ./core/kernel/arch/i386/context.h
 ./core/kernel/arch/i386/context_switch.asm
 ./core/kernel/arch/i386/gdt.c
@@ -30,8 +27,6 @@
 ./core/kernel/arch/i386/start.asm
 ./core/kernel/arch/i386/tss.c
 ./core/kernel/arch/i386/tss.h
-./core/kernel/arch/x86_64/CONTRACTS.md
-./core/kernel/arch/x86_64/SCHEDULING.md
 ./core/kernel/arch/x86_64/acpi.c
 ./core/kernel/arch/x86_64/acpi.h
 ./core/kernel/arch/x86_64/ahci.c

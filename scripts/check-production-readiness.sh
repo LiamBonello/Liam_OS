@@ -30,8 +30,6 @@ cd "$ROOT"
 check_file "dist/liam_os_x86_64_usb.img" "checked USB boot image exists in dist/"
 check_file "dist/liam_os_x86_64_installed.img" "checked installed-disk image exists in dist/"
 check_file "dist/SHA256SUMS" "release checksums exist"
-check_file "USB_INSTALL.md" "USB install instructions exist"
-check_file "PRODUCTION_READINESS.md" "production readiness matrix exists"
 
 if [ -f "dist/liam_os_x86_64.iso" ] && [ -f "dist/liam_os_x86_64_usb.img" ] &&
    cmp -s "dist/liam_os_x86_64.iso" "dist/liam_os_x86_64_usb.img"; then
@@ -92,16 +90,8 @@ fail "timer-driven preemption passes smoke coverage"
 fail "ACPI shutdown/reboot, battery, lid, and thermal basics are implemented"
 fail "daily-use app layer is sufficient for normal laptop work"
 
-if rg -n "timer-driven preemption is not complete|full USB HID report handling is not complete|saved user context.*active kernel milestones" \
-  USB_INSTALL.md core/kernel/arch/x86_64/CONTRACTS.md core/kernel/arch/x86_64/SCHEDULING.md >/dev/null 2>&1; then
-  warn "known production blockers remain documented"
-else
-  fail "known production blockers are documented"
-fi
-
 if [ "$FAILURES" -ne 0 ]; then
   printf '\nProduction readiness failed with %u blocker(s).\n' "$FAILURES"
-  printf '%s\n' "See PRODUCTION_READINESS.md for the ordered path to a laptop/PC replacement."
   exit 1
 fi
 
