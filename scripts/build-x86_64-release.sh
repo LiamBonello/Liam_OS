@@ -10,6 +10,7 @@ USB_OUT="$DIST/liam_os_x86_64_usb.img"
 INSTALLED_OUT="$DIST/liam_os_x86_64_installed.img"
 CHECKSUMS="$DIST/SHA256SUMS"
 MANIFEST="$DIST/liam_os_x86_64_release.txt"
+HARDWARE_PROFILE="$DIST/liam_os_x86_64_hardware_profile.txt"
 
 hash_file() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -41,6 +42,7 @@ make check-x86_64-installed-disk
 mkdir -p "$DIST"
 cp "$ISO_SRC" "$ISO_OUT"
 cp "$ISO_SRC" "$USB_OUT"
+sh "$ROOT/scripts/print-x86_64-hardware-profile.sh" > "$HARDWARE_PROFILE"
 
 (
   cd "$DIST"
@@ -48,6 +50,7 @@ cp "$ISO_SRC" "$USB_OUT"
     hash_file "liam_os_x86_64.iso"
     hash_file "liam_os_x86_64_usb.img"
     hash_file "liam_os_x86_64_installed.img"
+    hash_file "liam_os_x86_64_hardware_profile.txt"
   }
 ) > "$CHECKSUMS"
 
@@ -59,6 +62,7 @@ cp "$ISO_SRC" "$USB_OUT"
   printf '%s\n' "- liam_os_x86_64.iso: GRUB rescue ISO for optical/VM boot and USB writing tools"
   printf '%s\n' "- liam_os_x86_64_usb.img: byte-identical hybrid image copy for raw pendrive writing"
   printf '%s\n' "- liam_os_x86_64_installed.img: non-destructive QEMU-validated UEFI installed-disk image"
+  printf '%s\n' "- liam_os_x86_64_hardware_profile.txt: target laptop/desktop compatibility profile"
   printf '%s\n' "- SHA256SUMS: checksum file for boot artifacts"
   printf '%s\n' ""
   printf '%s\n' "Sizes:"
@@ -69,6 +73,9 @@ cp "$ISO_SRC" "$USB_OUT"
   printf '%s\n' "- make check-x86_64-uefi passed before these artifacts were copied"
   printf '%s\n' "- make check-x86_64-installed-disk passed before these artifacts were copied"
   printf '%s\n' "- The current boot paths are BIOS/CSM GRUB multiboot2 and UEFI GRUB multiboot2"
+  printf '%s\n' ""
+  printf '%s\n' "Hardware profile:"
+  sh "$ROOT/scripts/print-x86_64-hardware-profile.sh"
 } > "$MANIFEST"
 
 printf '%s\n' "$MANIFEST"
@@ -76,3 +83,4 @@ printf '%s\n' "$CHECKSUMS"
 printf '%s\n' "$ISO_OUT"
 printf '%s\n' "$USB_OUT"
 printf '%s\n' "$INSTALLED_OUT"
+printf '%s\n' "$HARDWARE_PROFILE"

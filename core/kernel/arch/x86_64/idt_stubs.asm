@@ -9,6 +9,7 @@ global x86_64_syscall_entry_stub
 
 extern x86_64_exception_handler
 extern x86_64_irq_handler
+extern x86_64_timer_preempt_capture
 extern x86_64_user_mode_exit_to_kernel
 extern x86_64_user_mode_kernel_cr3
 extern x86_64_user_mode_syscall_entry
@@ -152,6 +153,16 @@ x86_64_irq_common:
     push r15
 
     mov rdi, [rsp + 120]
+    cmp rdi, 32
+    jne .dispatch_irq
+    mov rsi, [rsp + 136]
+    mov rdx, [rsp + 144]
+    mov rcx, [rsp + 152]
+    mov r8, [rsp + 160]
+    call x86_64_timer_preempt_capture
+
+.dispatch_irq:
+    mov rdi, [rsp + 120]
     call x86_64_irq_handler
 
     pop r15
@@ -174,8 +185,9 @@ x86_64_irq_common:
     iretq
 
 x86_64_syscall_entry_stub:
-    push rcx
-    push r11
+    cli
+    mov [rel x86_64_syscall_saved_user_rsp], rsp
+    lea rsp, [rel x86_64_syscall_stack_top]
     sub rsp, X86_64_SYSCALL_STACK_BYTES
 
     mov [rsp + 0], rbx
@@ -192,15 +204,13 @@ x86_64_syscall_entry_stub:
     mov [rsp + X86_64_SYSCALL_FRAME_BASE + 32], r10
     mov [rsp + X86_64_SYSCALL_FRAME_BASE + 40], r8
     mov [rsp + X86_64_SYSCALL_FRAME_BASE + 48], r9
-    mov rax, [rsp + X86_64_SYSCALL_STACK_BYTES + 8]
-    mov [rsp + X86_64_SYSCALL_FRAME_BASE + 56], rax
-    mov rax, [rsp + X86_64_SYSCALL_STACK_BYTES]
-    mov [rsp + X86_64_SYSCALL_FRAME_BASE + 64], rax
+    mov [rsp + X86_64_SYSCALL_FRAME_BASE + 56], rcx
+    mov [rsp + X86_64_SYSCALL_FRAME_BASE + 64], r11
     mov qword [rsp + X86_64_SYSCALL_FRAME_BASE + 72], 0
     mov dword [rsp + X86_64_SYSCALL_FRAME_BASE + 80], 0
     mov dword [rsp + X86_64_SYSCALL_FRAME_BASE + 84], 0
     mov qword [rsp + X86_64_SYSCALL_FRAME_BASE + 88], 0
-    lea rax, [rsp + X86_64_SYSCALL_STACK_BYTES + 16]
+    mov rax, [rel x86_64_syscall_saved_user_rsp]
     mov [rsp + X86_64_SYSCALL_FRAME_BASE + 96], rax
     mov rax, [rsp + 0]
     mov [rsp + X86_64_SYSCALL_FRAME_BASE + 104], rax
@@ -215,8 +225,10 @@ x86_64_syscall_entry_stub:
     mov rax, [rsp + 40]
     mov [rsp + X86_64_SYSCALL_FRAME_BASE + 144], rax
 
+    sti
     lea rdi, [rsp + X86_64_SYSCALL_FRAME_BASE]
     call x86_64_user_mode_syscall_entry
+    cli
     cmp dword [rsp + X86_64_SYSCALL_FRAME_BASE + 80], 1
     je .exit_to_kernel
 
@@ -250,10 +262,12 @@ x86_64_syscall_entry_stub:
     mov r15, [rsp + 40]
 
     add rsp, X86_64_SYSCALL_STACK_BYTES
-    pop r11
-    pop rcx
     cmp r10d, 1
-    jne .maybe_switch_cr3
+    je .use_exec_user_rsp
+    mov rsp, [rel x86_64_syscall_saved_user_rsp]
+    jmp .maybe_switch_cr3
+
+.use_exec_user_rsp:
     mov rsp, 0x000000007FFFFFF0
 
 .maybe_switch_cr3:
@@ -274,8 +288,16 @@ x86_64_syscall_entry_stub:
     mov r14, [rsp + 32]
     mov r15, [rsp + 40]
     add rsp, X86_64_SYSCALL_STACK_BYTES
-    add rsp, 16
     jmp x86_64_user_mode_exit_to_kernel
+
+section .bss
+alignb 8
+x86_64_syscall_saved_user_rsp:
+    resq 1
+alignb 16
+x86_64_syscall_stack:
+    resb 4096
+x86_64_syscall_stack_top:
 
 section .rodata
 align 8

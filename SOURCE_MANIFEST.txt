@@ -201,3 +201,4 @@
 ./scripts/check-x86_64.sh
 ./scripts/install-x86_64-to-disk-image.sh
 ./scripts/package-source.sh
+./scripts/print-x86_64-hardware-profile.sh

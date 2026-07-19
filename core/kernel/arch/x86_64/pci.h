@@ -131,6 +131,9 @@ struct x86_64_pci_state {
     u32 usb_xhci_context_size_64;
     u32 usb_xhci_usb_command;
     u32 usb_xhci_usb_status;
+    u32 usb_xhci_ports_scanned;
+    u32 usb_xhci_ports_connected;
+    u32 usb_xhci_ports_enabled;
     u32 usb_xhci_operational_ready;
     u32 usb_xhci_register_foundation_ready;
     struct x86_64_pci_device_ref first_ahci;

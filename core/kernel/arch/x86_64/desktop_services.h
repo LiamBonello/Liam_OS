@@ -11,6 +11,11 @@ struct x86_64_desktop_services_state {
     u32 scheduler_quantum_ticks;
     u32 scheduler_observed_ticks;
     u32 scheduler_observed_slices;
+    u32 timer_preempt_interrupts_seen;
+    u32 timer_preempt_user_frames_seen;
+    u32 timer_preempt_ring3_frame_ok;
+    u32 timer_preempt_kernel_stack_ready;
+    u32 timer_preempt_ok;
     u32 input_ready;
     u32 input_registry_ready;
     u32 input_keyboard_ready;

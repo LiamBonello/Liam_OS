@@ -349,6 +349,11 @@ static void report_desktop_services(const struct x86_64_desktop_services_state *
     x86_64_serial_write_u32("Desktop scheduler quantum ticks: ", state->scheduler_quantum_ticks);
     x86_64_serial_write_u32("Desktop scheduler observed ticks: ", state->scheduler_observed_ticks);
     x86_64_serial_write_u32("Desktop scheduler observed slices: ", state->scheduler_observed_slices);
+    x86_64_serial_write_u32("Timer preempt interrupts seen: ", state->timer_preempt_interrupts_seen);
+    x86_64_serial_write_u32("Timer preempt user frames seen: ", state->timer_preempt_user_frames_seen);
+    x86_64_serial_write_u32("Timer preempt ring3 frame ok: ", state->timer_preempt_ring3_frame_ok);
+    x86_64_serial_write_u32("Timer preempt kernel stack ready: ", state->timer_preempt_kernel_stack_ready);
+    x86_64_serial_write_u32("Timer preempt ok: ", state->timer_preempt_ok);
     x86_64_serial_write_u32("Desktop input ready: ", state->input_ready);
     x86_64_serial_write_u32("Desktop input buffer capacity: ", state->input_buffer_capacity);
     x86_64_serial_write_u32("Desktop input events ready: ", state->input_event_service_ready);
@@ -409,6 +414,27 @@ static void report_acpi_state(const struct x86_64_acpi_state *state)
     x86_64_serial_write_hex64("ACPI XSDT address: 0x", state->xsdt_address);
     x86_64_serial_write_u32("ACPI table pointer ready: ", state->table_pointer_ready);
     x86_64_serial_write_u32("ACPI discovery ready: ", state->discovery_ready);
+    x86_64_serial_write_u32("ACPI SDT checksum ok: ", state->sdt_checksum_ok);
+    x86_64_serial_write_u32("ACPI FADT found: ", state->fadt_found);
+    x86_64_serial_write_u32("ACPI FADT checksum ok: ", state->fadt_checksum_ok);
+    x86_64_serial_write_u32("ACPI FADT revision: ", state->fadt_revision);
+    x86_64_serial_write_u32("ACPI FADT length: ", state->fadt_length);
+    x86_64_serial_write_u32("ACPI preferred PM profile: ", state->preferred_pm_profile);
+    x86_64_serial_write_u32("ACPI SCI interrupt: ", state->sci_interrupt);
+    x86_64_serial_write_hex32("ACPI SMI command port: 0x", state->smi_command_port);
+    x86_64_serial_write_u32("ACPI enable value: ", state->acpi_enable_value);
+    x86_64_serial_write_hex32("ACPI PM1A event block: 0x", state->pm1a_event_block);
+    x86_64_serial_write_hex32("ACPI PM1A control block: 0x", state->pm1a_control_block);
+    x86_64_serial_write_hex32("ACPI PM timer block: 0x", state->pm_timer_block);
+    x86_64_serial_write_u32("ACPI PM1 event length: ", state->pm1_event_length);
+    x86_64_serial_write_u32("ACPI PM1 control length: ", state->pm1_control_length);
+    x86_64_serial_write_u32("ACPI reset register ready: ", state->reset_register_ready);
+    x86_64_serial_write_u32("ACPI reset register space: ", state->reset_register_space);
+    x86_64_serial_write_u32("ACPI reset register bit width: ", state->reset_register_bit_width);
+    x86_64_serial_write_hex32("ACPI reset register address low: 0x", state->reset_register_address_low);
+    x86_64_serial_write_u32("ACPI reset value: ", state->reset_value);
+    x86_64_serial_write_u32("ACPI fixed power button ready: ", state->fixed_power_button_ready);
+    x86_64_serial_write_u32("ACPI fixed sleep button ready: ", state->fixed_sleep_button_ready);
     x86_64_serial_write_u32("ACPI power management ready: ", state->power_management_ready);
 }
 

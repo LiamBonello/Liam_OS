@@ -88,6 +88,11 @@ struct x86_64_timer_state {
     u32 waited_ticks;
     u32 wait_ok;
     u32 timer_ok;
+    u32 preempt_interrupts_seen;
+    u32 preempt_user_frames_seen;
+    u32 preempt_ring3_frame_ok;
+    u32 preempt_kernel_stack_ready;
+    u32 preempt_ok;
 };
 
 struct x86_64_keyboard_state {
@@ -200,6 +205,11 @@ void x86_64_input_registry_note_mouse_packet(s32 delta_x,
                                               u32 buttons,
                                               u32 packet_count);
 void x86_64_exception_handler(u64 vector, u64 error_code);
+void x86_64_timer_preempt_capture(u64 vector,
+                                  u64 interrupted_rip,
+                                  u64 interrupted_cs,
+                                  u64 interrupted_rflags,
+                                  u64 interrupted_rsp);
 void x86_64_irq_handler(u64 vector);
 
 #endif

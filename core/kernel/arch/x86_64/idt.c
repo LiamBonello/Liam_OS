@@ -1,6 +1,8 @@
 #include "boot_info.h"
 #include "console.h"
 #include "idt.h"
+#include "user_mode.h"
+#include "userland.h"
 
 #define X86_64_IDT_ENTRIES 256U
 #define X86_64_EXCEPTION_COUNT 32U
@@ -420,6 +422,36 @@ static u32 timer_handle_irq(u64 vector)
     return 1U;
 }
 
+void x86_64_timer_preempt_capture(u64 vector,
+                                  u64 interrupted_rip,
+                                  u64 interrupted_cs,
+                                  u64 interrupted_rflags,
+                                  u64 interrupted_rsp)
+{
+    if (vector != X86_64_IRQ_PIT_VECTOR) {
+        return;
+    }
+
+    timer_state.preempt_interrupts_seen += 1U;
+    timer_state.preempt_kernel_stack_ready =
+        (x86_64_user_mode_kernel_rsp != 0ULL) ? 1U : 0U;
+    if ((interrupted_cs & 3ULL) != 3ULL) {
+        return;
+    }
+
+    timer_state.preempt_user_frames_seen += 1U;
+    timer_state.preempt_ring3_frame_ok =
+        ((interrupted_rip >= X86_64_USER_CODE_BASE) &&
+         (interrupted_rip < X86_64_USER_HEAP_BASE) &&
+         (interrupted_rsp >= X86_64_USER_STACK_BASE) &&
+         (interrupted_rsp < X86_64_USER_STACK_TOP) &&
+         ((interrupted_rsp & 7ULL) == 0ULL) &&
+         ((interrupted_rflags & X86_64_RFLAGS_INTERRUPT_ENABLE) != 0ULL)) ? 1U : 0U;
+    timer_state.preempt_ok =
+        ((timer_state.preempt_ring3_frame_ok != 0U) &&
+         (timer_state.preempt_kernel_stack_ready != 0U)) ? 1U : 0U;
+}
+
 static void keyboard_buffer_reset(void)
 {
     keyboard_buffer_head = 0U;
@@ -757,6 +789,11 @@ void x86_64_timer_initialize(u32 frequency_hz)
     timer_state.waited_ticks = 0U;
     timer_state.wait_ok = 0U;
     timer_state.timer_ok = 0U;
+    timer_state.preempt_interrupts_seen = 0U;
+    timer_state.preempt_user_frames_seen = 0U;
+    timer_state.preempt_ring3_frame_ok = 0U;
+    timer_state.preempt_kernel_stack_ready = 0U;
+    timer_state.preempt_ok = 0U;
     timer_state.interrupts_enabled_before = ((read_rflags() & X86_64_RFLAGS_INTERRUPT_ENABLE) != 0ULL) ? 1U : 0U;
 
     outb(X86_64_PIT_COMMAND, X86_64_PIT_MODE_RATE_GENERATOR);

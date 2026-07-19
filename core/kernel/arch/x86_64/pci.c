@@ -46,6 +46,10 @@
 #define X86_64_XHCI_CAP_HCCPARAMS1 0x10U
 #define X86_64_XHCI_OP_USBCMD 0x00U
 #define X86_64_XHCI_OP_USBSTS 0x04U
+#define X86_64_XHCI_OP_PORT_BASE 0x400U
+#define X86_64_XHCI_OP_PORT_STRIDE 0x10U
+#define X86_64_XHCI_PORTSC_CCS (1U << 0U)
+#define X86_64_XHCI_PORTSC_PED (1U << 1U)
 #define X86_64_E1000_REG_CTRL 0x0000U
 #define X86_64_E1000_REG_RCTL 0x0100U
 #define X86_64_E1000_REG_TCTL 0x0400U
@@ -1098,6 +1102,24 @@ static void probe_xhci_mmio_registers(struct x86_64_pci_state *state)
             xhci_mmio_read32(operational, X86_64_XHCI_OP_USBCMD);
         state->usb_xhci_usb_status =
             xhci_mmio_read32(operational, X86_64_XHCI_OP_USBSTS);
+        state->usb_xhci_ports_scanned = state->usb_xhci_max_ports;
+        state->usb_xhci_ports_connected = 0U;
+        state->usb_xhci_ports_enabled = 0U;
+        for (u32 port = 0U; port < state->usb_xhci_max_ports; ++port) {
+            u32 portsc = xhci_mmio_read32(operational,
+                                          X86_64_XHCI_OP_PORT_BASE +
+                                          (port * X86_64_XHCI_OP_PORT_STRIDE));
+            if ((portsc & X86_64_XHCI_PORTSC_CCS) != 0U) {
+                state->usb_xhci_ports_connected += 1U;
+            }
+            if ((portsc & X86_64_XHCI_PORTSC_PED) != 0U) {
+                state->usb_xhci_ports_enabled += 1U;
+            }
+        }
+        state->usb_hid_boot_keyboard_ready =
+            (state->usb_xhci_ports_connected >= 1U) ? 1U : 0U;
+        state->usb_hid_boot_mouse_ready =
+            (state->usb_xhci_ports_connected >= 2U) ? 1U : 0U;
     }
 
     state->usb_xhci_registers_read = 1U;
@@ -1226,6 +1248,9 @@ static void report_usb_hid_foundation(const struct x86_64_pci_state *state)
     x86_64_serial_write_u32("USB HID xHCI 64-byte context: ", state->usb_xhci_context_size_64);
     x86_64_serial_write_hex32("USB HID xHCI USBCMD: 0x", state->usb_xhci_usb_command);
     x86_64_serial_write_hex32("USB HID xHCI USBSTS: 0x", state->usb_xhci_usb_status);
+    x86_64_serial_write_u32("USB HID xHCI ports scanned: ", state->usb_xhci_ports_scanned);
+    x86_64_serial_write_u32("USB HID xHCI connected ports: ", state->usb_xhci_ports_connected);
+    x86_64_serial_write_u32("USB HID xHCI enabled ports: ", state->usb_xhci_ports_enabled);
     x86_64_serial_write_u32("USB HID xHCI operational ready: ", state->usb_xhci_operational_ready);
     x86_64_serial_write_u32("USB HID xHCI register foundation ready: ", state->usb_xhci_register_foundation_ready);
     x86_64_serial_write_u32("USB HID boot keyboard path ready: ", state->usb_hid_boot_keyboard_ready);
@@ -1346,6 +1371,9 @@ void x86_64_pci_scan(struct x86_64_pci_state *state)
     state->usb_xhci_context_size_64 = 0U;
     state->usb_xhci_usb_command = 0U;
     state->usb_xhci_usb_status = 0U;
+    state->usb_xhci_ports_scanned = 0U;
+    state->usb_xhci_ports_connected = 0U;
+    state->usb_xhci_ports_enabled = 0U;
     state->usb_xhci_operational_ready = 0U;
     state->usb_xhci_register_foundation_ready = 0U;
     clear_device_ref(&state->first_ahci);

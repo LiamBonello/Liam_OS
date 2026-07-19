@@ -81,6 +81,11 @@ static void refresh_desktop_state(void)
         timer.ticks / desktop_state.scheduler_quantum_ticks;
     desktop_state.scheduler_tick_ready =
         (desktop_state.scheduler_observed_ticks != 0U) ? 1U : 0U;
+    desktop_state.timer_preempt_interrupts_seen = timer.preempt_interrupts_seen;
+    desktop_state.timer_preempt_user_frames_seen = timer.preempt_user_frames_seen;
+    desktop_state.timer_preempt_ring3_frame_ok = timer.preempt_ring3_frame_ok;
+    desktop_state.timer_preempt_kernel_stack_ready = timer.preempt_kernel_stack_ready;
+    desktop_state.timer_preempt_ok = timer.preempt_ok;
     x86_64_input_registry_get_state(&registry);
     desktop_state.input_registry_ready = registry.initialized;
     desktop_state.input_keyboard_ready = keyboard.keyboard_ok;
@@ -175,6 +180,21 @@ u64 x86_64_desktop_services_snapshot(char *buffer, u64 size)
     offset = append_char(buffer, size, offset, '\n');
     offset = append_string(buffer, size, offset, "scheduler-slices ");
     offset = append_u32(buffer, size, offset, desktop_state.scheduler_observed_slices);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "timer-preempt-interrupts ");
+    offset = append_u32(buffer, size, offset, desktop_state.timer_preempt_interrupts_seen);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "timer-preempt-user-frames ");
+    offset = append_u32(buffer, size, offset, desktop_state.timer_preempt_user_frames_seen);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "timer-preempt-ring3-frame-ok ");
+    offset = append_u32(buffer, size, offset, desktop_state.timer_preempt_ring3_frame_ok);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "timer-preempt-kernel-stack-ready ");
+    offset = append_u32(buffer, size, offset, desktop_state.timer_preempt_kernel_stack_ready);
+    offset = append_char(buffer, size, offset, '\n');
+    offset = append_string(buffer, size, offset, "timer-preempt-ok ");
+    offset = append_u32(buffer, size, offset, desktop_state.timer_preempt_ok);
     offset = append_char(buffer, size, offset, '\n');
     offset = append_string(buffer, size, offset, "input-ready ");
     offset = append_u32(buffer, size, offset, desktop_state.input_ready);
