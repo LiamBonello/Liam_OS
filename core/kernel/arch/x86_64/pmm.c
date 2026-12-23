@@ -54,7 +54,11 @@ static void add_dropped(u64 count)
 void x86_64_pmm_init(const struct x86_64_boot_summary *boot_info,
                     const struct x86_64_memory_layout *layout)
 {
-    pmm_state = (struct x86_64_pmm_state){0};
+    /* Avoid a compiler-generated libc memset in this freestanding kernel. */
+    volatile u8 *state_bytes = (volatile u8 *)&pmm_state;
+    for (usize i = 0; i < sizeof(pmm_state); ++i) {
+        state_bytes[i] = 0U;
+    }
     highest_free_word = 0ULL;
     for (u64 i = 0; i < BITMAP_WORDS; ++i) {
         eligible[i] = available[i] = 0ULL;
