@@ -253,9 +253,7 @@ x86_64_syscall_entry_stub:
 
 .restore_user_return:
     mov rcx, [rsp + X86_64_SYSCALL_FRAME_BASE + 56]
-    mov [rsp + X86_64_SYSCALL_STACK_BYTES + 8], rcx
     mov r11, [rsp + X86_64_SYSCALL_FRAME_BASE + 64]
-    mov [rsp + X86_64_SYSCALL_STACK_BYTES], r11
 
     mov rbx, [rsp + 0]
     mov rbp, [rsp + 8]
@@ -299,7 +297,8 @@ x86_64_syscall_saved_user_rsp:
     resq 1
 alignb 16
 x86_64_syscall_stack:
-    resb 4096
+    ; Leave room for nested kernel calls and interrupt frames.
+    resb 16384
 x86_64_syscall_stack_top:
 
 section .rodata

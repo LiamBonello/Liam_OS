@@ -62,3 +62,5 @@ The former development and storage-safety histories have been fast-forwarded int
 - CI on Production builds and tests the actual USB artifact in a 2 GiB UEFI VM before uploading it with hashes and source commit. Physical laptop boot, USB input, secure boot, power management, GPU acceleration and installation are not certified.
 
 See [USB and installation readiness](usb-and-installation.md) for reproduction and the remaining install gate.
+
+Follow-up: removed two writes beyond the syscall stack top, expanded the syscall stack to 16 KiB, made blocking shell reads halt between interrupts when safe, and made timer waits wrap-safe. Idle CPU usage still requires measurement; timer and other driver polling remain.

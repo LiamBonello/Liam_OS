@@ -809,10 +809,9 @@ void x86_64_timer_initialize(u32 frequency_hz)
 void x86_64_timer_wait_for_ticks(u32 ticks)
 {
     u32 start = timer_ticks;
-    u32 target = start + ticks;
     u32 spin_budget = 200000000U;
 
-    while (timer_ticks < target && spin_budget > 0U) {
+    while ((u32)(timer_ticks - start) < ticks && spin_budget > 0U) {
         --spin_budget;
         __asm__ volatile ("pause" ::: "memory");
     }

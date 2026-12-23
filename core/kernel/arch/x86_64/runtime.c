@@ -14,6 +14,17 @@ void *memcpy(void *destination, const void *source, usize count)
     return destination;
 }
 
+/* Clang can lower aggregate initialization to memset even in freestanding
+ * mode. Provide the primitive without depending on an external libc. */
+void *memset(void *destination, int value, usize count)
+{
+    volatile u8 *dst = (volatile u8 *)destination;
+    for (usize i = 0; i < count; ++i) {
+        dst[i] = (u8)value;
+    }
+    return destination;
+}
+
 static u64 read_cr3(void)
 {
     u64 value;

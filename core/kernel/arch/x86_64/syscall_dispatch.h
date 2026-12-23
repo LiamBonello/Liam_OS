@@ -183,7 +183,15 @@ static inline u64 x86_64_syscall_read_stdin_blocking(struct x86_64_syscall_dispa
     u64 bytes = x86_64_syscall_read_stdin(buffer, size);
     while (bytes == 0ULL) {
         state->blocking_read_spins += 1U;
-        __asm__ volatile("pause");
+        /* Syscall entry enables interrupts. The PIT also wakes the CPU to
+         * poll serial input, so an idle shell need not busy-spin. */
+        u64 flags;
+        __asm__ volatile ("pushfq; popq %0" : "=r"(flags));
+        if ((flags & 0x200ULL) != 0ULL) {
+            __asm__ volatile ("hlt" ::: "memory");
+        } else {
+            __asm__ volatile ("pause" ::: "memory");
+        }
         bytes = x86_64_syscall_read_stdin(buffer, size);
     }
 
