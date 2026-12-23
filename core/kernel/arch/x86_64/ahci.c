@@ -518,6 +518,18 @@ static void run_write_smoke(struct x86_64_ahci_state *state,
                             const struct x86_64_storage_hw_state *storage)
 {
     reset_write_smoke_state(state);
+    if (state->driver_ready == 0U) {
+        return;
+    }
+    reset_read_request_state(state);
+    prepare_dma_ext_command(state, X86_64_AHCI_WRITE_SMOKE_LBA,
+                            X86_64_AHCI_ATA_CMD_READ_DMA_EXT, 0U);
+    issue_dma_ext_command(state, storage, 0U);
+    if (state->read_sector_ready == 0U || state->read_error != 0U ||
+        sector_is_zeroed(state->dma_buffer_page) == 0U) {
+        state->driver_ready = 0U;
+        return;
+    }
     fill_write_smoke_pattern(state->dma_buffer_page);
     prepare_dma_ext_command(state, X86_64_AHCI_WRITE_SMOKE_LBA,
                             X86_64_AHCI_ATA_CMD_WRITE_DMA_EXT, 1U);
@@ -591,11 +603,12 @@ u32 x86_64_ahci_write_sector(struct x86_64_ahci_state *state,
 }
 
 void x86_64_ahci_probe(struct x86_64_ahci_state *state,
-                       const struct x86_64_storage_hw_state *storage)
+                       const struct x86_64_storage_hw_state *storage,
+                       u32 disposable_smoke)
 {
     clear_ahci_state(state);
 
-    if (storage == 0) {
+    if (storage == 0 || disposable_smoke == 0U) {
         return;
     }
 

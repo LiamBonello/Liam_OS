@@ -11,6 +11,7 @@
 #define X86_64_EXCEPTION_TEST_FLAG "liam.x86_64.exception_test=ud2"
 #define X86_64_IRQ_TEST_FLAG "liam.x86_64.irq_test=32"
 #define X86_64_INTERACTIVE_SHELL_FLAG "liam.x86_64.shell=interactive"
+#define X86_64_STORAGE_SMOKE_FLAG "liam.x86_64.storage=disposable-smoke"
 
 u32 x86_64_exception_self_test_requested = 0U;
 u32 x86_64_irq_self_test_requested = 0U;
@@ -98,6 +99,34 @@ static u32 bounded_string_contains(const char *haystack, u32 haystack_size, cons
         }
     }
 
+    return 0U;
+}
+
+/* Destructive diagnostics require an exact, complete command-line token. */
+static u32 storage_smoke_token_present(const char *line, u32 size)
+{
+    const char flag[] = X86_64_STORAGE_SMOKE_FLAG;
+    const u32 length = sizeof(flag) - 1U;
+    if (size == 0U || size > X86_64_BOOT_COMMAND_LINE_MAX || line[size - 1U] != '\0') {
+        return 0U;
+    }
+
+    for (u32 i = 0U; i < size && line[i] != '\0'; ++i) {
+        if (i != 0U && line[i - 1U] != ' ' && line[i - 1U] != '\t') {
+            continue;
+        }
+        if (length >= size - i) {
+            break;
+        }
+        u32 j = 0U;
+        while (j < length && line[i + j] == flag[j]) {
+            ++j;
+        }
+        if (j == length && (line[i + j] == '\0' ||
+                            line[i + j] == ' ' || line[i + j] == '\t')) {
+            return 1U;
+        }
+    }
     return 0U;
 }
 
@@ -199,11 +228,13 @@ void x86_64_boot_info_parse(u32 magic, u32 boot_info_addr, struct x86_64_boot_su
     }
 
     u32 offset = sizeof(*header);
+    u32 end_tag_seen = 0U;
 
     while (offset + sizeof(struct multiboot2_tag) <= header->total_size) {
         const struct multiboot2_tag *tag = (const struct multiboot2_tag *)(u64)(boot_info_addr + offset);
 
         if (tag->type == MULTIBOOT2_TAG_TYPE_END) {
+            end_tag_seen = (tag->size == sizeof(*tag)) ? 1U : 0U;
             break;
         }
 
@@ -212,7 +243,7 @@ void x86_64_boot_info_parse(u32 magic, u32 boot_info_addr, struct x86_64_boot_su
             break;
         }
 
-        if (offset + tag->size > header->total_size) {
+        if (tag->size > header->total_size - offset || tag->size > 0xFFFFFFF8U) {
             summary->multiboot2_valid = 0U;
             break;
         }
@@ -220,6 +251,7 @@ void x86_64_boot_info_parse(u32 magic, u32 boot_info_addr, struct x86_64_boot_su
         if (tag->type == MULTIBOOT2_TAG_TYPE_CMDLINE) {
             const char *command_line = (const char *)(tag + 1);
             const u32 command_line_size = tag->size - sizeof(*tag);
+            summary->storage_smoke_requested = storage_smoke_token_present(command_line, command_line_size);
             summary->command_line_found = 1U;
             copy_bounded_string(summary->command_line, X86_64_BOOT_COMMAND_LINE_MAX,
                                 command_line, command_line_size);
@@ -253,10 +285,14 @@ void x86_64_boot_info_parse(u32 magic, u32 boot_info_addr, struct x86_64_boot_su
         offset += align8(tag->size);
     }
 
+    if (end_tag_seen == 0U) {
+        summary->storage_smoke_requested = 0U;
+    }
     if (summary->multiboot2_valid == 0U) {
         summary->exception_test_requested = 0U;
         summary->irq_test_requested = 0U;
         summary->shell_interactive_requested = 0U;
+        summary->storage_smoke_requested = 0U;
         x86_64_exception_self_test_requested = 0U;
         x86_64_irq_self_test_requested = 0U;
         x86_64_shell_interactive_requested = 0U;

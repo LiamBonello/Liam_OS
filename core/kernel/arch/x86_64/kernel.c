@@ -859,8 +859,10 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     x86_64_paging_builder_init(&paging_builder, &context.memory_layout, &paging_plan, &context.boot_info, &storage_hw_state);
     x86_64_paging_builder_activate(&paging_activation, &paging_builder);
     x86_64_storage_hw_apply_ahci_mapping(&storage_hw_state, &paging_builder);
-    x86_64_ahci_probe(&ahci_state, &storage_hw_state);
-    x86_64_nvme_probe(&nvme_state, &storage_hw_state);
+    u32 disposable_smoke = context.boot_info.storage_smoke_requested;
+    x86_64_serial_write_u32("Disposable storage smoke enabled: ", disposable_smoke);
+    x86_64_ahci_probe(&ahci_state, &storage_hw_state, disposable_smoke);
+    x86_64_nvme_probe(&nvme_state, &storage_hw_state, disposable_smoke);
     x86_64_block_init(&block_state);
     ahci_block_context.ahci = &ahci_state;
     ahci_block_context.storage = &storage_hw_state;
@@ -886,7 +888,7 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     }
     block_state = *x86_64_block_get_state();
     storage_hw_state.block_driver_ready = block_state.driver_ready;
-    x86_64_liamfs_mount_and_smoke(&liamfs_state, 0U);
+    x86_64_liamfs_mount_and_smoke(&liamfs_state, 0U, disposable_smoke);
     static const char persistent_config[] = "storage.persistent=liamfs\n";
     u32 persistent_etc_ready = x86_64_liamfs_ensure_directory("etc");
     u32 persistent_config_ready =

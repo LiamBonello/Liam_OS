@@ -49,7 +49,7 @@ else
 fi
 
 if [ -f "dist/SHA256SUMS" ]; then
-  (
+  if (
     cd dist
     if command -v sha256sum >/dev/null 2>&1; then
       sha256sum -c SHA256SUMS >/dev/null
@@ -58,12 +58,11 @@ if [ -f "dist/SHA256SUMS" ]; then
     else
       exit 2
     fi
-  )
-  case "$?" in
-    0) pass "release checksums verify" ;;
-    2) fail "checksum verifier is available" ;;
-    *) fail "release checksums verify" ;;
-  esac
+  ); then
+    pass "release checksums verify"
+  else
+    fail "release checksums verify"
+  fi
 fi
 
 if xorriso -indev "dist/liam_os_x86_64.iso" -report_el_torito plain 2>/dev/null | grep -F "UEFI" >/dev/null 2>&1; then
@@ -98,36 +97,27 @@ if [ -x "scripts/install-x86_64-to-disk-image.sh" ] &&
 else
   fail "interactive safe installer can install to a blank QEMU disk image"
 fi
-if rg -n "LiamFS fsck ok: 1|LiamFS repair ready: 1" scripts/check-x86_64.sh >/dev/null 2>&1; then
-  pass "persistent boot/system volume is mounted and repairable"
+# Inspecting test source for marker strings is not evidence that a guest booted.
+# Run real checks. These establish a development baseline, not a production certification.
+if make check-storage-safety-host; then
+  pass "host storage safety regressions passed"
 else
-  fail "persistent boot/system volume is mounted and repairable"
+  fail "host storage safety regressions"
 fi
-if rg -n "USB HID boot keyboard path ready: 1|USB HID boot mouse path ready: 1" scripts/check-x86_64.sh >/dev/null 2>&1; then
-  pass "USB HID keyboard and pointer boot paths pass smoke coverage"
+if make check-x86_64; then
+  pass "disposable VM runtime smoke passed"
 else
-  fail "USB HID keyboard and pointer boot paths pass smoke coverage"
+  fail "disposable VM runtime smoke"
 fi
-if rg -n "Process saved context resume ok: 1|User mode scheduler saved context ok: " scripts/check-x86_64.sh >/dev/null 2>&1; then
-  pass "saved user context and resumable services pass smoke coverage"
+if [ -f "dist/liam_os_x86_64.iso" ] &&
+   LIAM_OS_TEST_ISO="$ROOT/dist/liam_os_x86_64.iso" ./scripts/check-x86_64-disk-safety.sh; then
+  pass "release ISO normal boot left attached VM disks unchanged"
 else
-  fail "saved user context and resumable services pass smoke coverage"
+  fail "release ISO normal-boot disk safety"
 fi
-if rg -n "timer-preempt-ok 1|Timer preempt ok: 1" scripts/check-x86_64.sh >/dev/null 2>&1; then
-  pass "timer-driven preemption capture passes smoke coverage"
-else
-  fail "timer-driven preemption capture passes smoke coverage"
-fi
-if rg -n "ACPI power management ready: 1|ACPI FADT found: 1" scripts/check-x86_64.sh >/dev/null 2>&1; then
-  pass "ACPI reset and fixed power-button foundation pass smoke coverage"
-else
-  fail "ACPI reset and fixed power-button foundation pass smoke coverage"
-fi
-if rg -n "terminal: ready|file-manager: ready|settings: ready|system-monitor: ready|text-editor: ready|sessiond: ready" scripts/check-x86_64.sh >/dev/null 2>&1; then
-  pass "daily-use app layer passes smoke coverage"
-else
-  fail "daily-use app layer passes smoke coverage"
-fi
+
+# Intentional release blocker: no partition-aware writable installed system exists yet.
+fail "production storage is not implemented; normal boots intentionally keep storage offline"
 
 if [ "$FAILURES" -ne 0 ]; then
   printf '\nProduction readiness failed with %u blocker(s).\n' "$FAILURES"

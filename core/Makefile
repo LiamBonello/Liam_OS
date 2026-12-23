@@ -99,12 +99,12 @@ GRUB_FILE := grub-file
 QEMU := qemu-system-i386
 
 ASMFLAGS_i386 := -f elf32
-CFLAGS_i386 := -target i386-elf -ffreestanding -fno-stack-protector -fno-pic -fno-builtin -mno-sse -mno-mmx -Wall -Wextra -O0
+CFLAGS_i386 := -target i386-elf -ffreestanding -fno-stack-protector -fno-pic -fno-builtin -mno-sse -mno-mmx -Wall -Wextra -MMD -MP -O0
 LDFLAGS_i386 := -T linker.ld -nostdlib -m elf_i386
 QEMU_i386 := qemu-system-i386
 
 ASMFLAGS_x86_64 := -f elf64
-CFLAGS_x86_64 := -target x86_64-elf -ffreestanding -fno-stack-protector -fno-pic -fno-builtin -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -Wall -Wextra -O0
+CFLAGS_x86_64 := -target x86_64-elf -ffreestanding -fno-stack-protector -fno-pic -fno-builtin -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -Wall -Wextra -MMD -MP -O0
 LDFLAGS_x86_64 := -T linker.x86_64.ld -nostdlib -m elf_x86_64
 X86_64_USERLAND_LDFLAGS := -nostdlib -m elf_x86_64
 QEMU_x86_64 := qemu-system-x86_64
@@ -588,3 +588,6 @@ run: check-tools $(ISO)
 
 run-debug: debug
 	$(QEMU) -cdrom $(ISO)
+
+# Rebuild C objects when shared headers (including ABI structs) change.
+-include $(C_OBJ:.o=.d) $(X86_64_BOOT_OBJ:.o=.d)

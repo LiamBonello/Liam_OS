@@ -31,6 +31,7 @@ struct x86_64_boot_summary {
     u32 exception_test_requested;
     u32 irq_test_requested;
     u32 shell_interactive_requested;
+    u32 storage_smoke_requested;
     u32 bootloader_name_found;
     char bootloader_name[X86_64_BOOTLOADER_NAME_MAX];
     u32 basic_meminfo_found;

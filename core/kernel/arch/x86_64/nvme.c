@@ -483,9 +483,29 @@ static void run_read_smoke(struct x86_64_nvme_state *state,
     state->read_sector_ready = (state->read_error == 0U) ? 1U : 0U;
 }
 
+static u32 diagnostic_sector_is_blank(const struct x86_64_nvme_state *state)
+{
+    const u8 *bytes = (const u8 *)state->dma_page;
+    for (u32 i = 0U; i < X86_64_NVME_SECTOR_BYTES; ++i) {
+        if (bytes[i] != 0U) {
+            return 0U;
+        }
+    }
+    return 1U;
+}
+
 static void run_write_smoke(struct x86_64_nvme_state *state,
                             const struct x86_64_storage_hw_state *storage)
 {
+    if (state->read_sector_ready == 0U || state->read_error != 0U ||
+        diagnostic_sector_is_blank(state) == 0U) {
+        return;
+    }
+    clear_bytes((void *)state->dma_page, X86_64_PAGE_SIZE);
+    if (submit_sector_io(state, storage, X86_64_NVME_WRITE_SMOKE_LBA, X86_64_NVME_IO_READ) == 0U ||
+        diagnostic_sector_is_blank(state) == 0U) {
+        return;
+    }
     fill_write_smoke_pattern(state->dma_page);
     state->write_command_issued = 1U;
     state->write_command_completed =
@@ -506,11 +526,12 @@ static void run_write_smoke(struct x86_64_nvme_state *state,
 }
 
 void x86_64_nvme_probe(struct x86_64_nvme_state *state,
-                       const struct x86_64_storage_hw_state *storage)
+                       const struct x86_64_storage_hw_state *storage,
+                       u32 disposable_smoke)
 {
     clear_bytes(state, sizeof(*state));
 
-    if (storage == (const struct x86_64_storage_hw_state *)0) {
+    if (storage == (const struct x86_64_storage_hw_state *)0 || disposable_smoke == 0U) {
         return;
     }
 

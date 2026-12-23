@@ -1,0 +1,52 @@
+# Liam OS architecture and readiness audit
+
+**Reviewed snapshots:** Production `1b99847b71f535096453a1a397e58e18b381b52e`; development `e51c8ed3e79bd9e23f3b37299a8de382ecc6f0ae`.
+
+**Status: experimental native x86_64 OS, not production-ready.** Boot only in a VM with disposable disk-image files. Never pass physical disks through to the guest. The normal image in this safety branch has persistent storage deliberately offline pending a partition-aware storage implementation. The destructive storage-smoke image is not a distributable OS.
+
+## Architecture
+
+- Legacy i386 GRUB Multiboot target remains as a reference; the development root Makefile defaults to the native x86_64 GRUB Multiboot2 target.
+- The x86_64 path initializes paging, GDT/TSS/IDT, physical-page allocator, early heap, process/address-space handling, ELF64 loading, a bespoke syscall ABI, embedded VFS and user applications.
+- Development adds PCI/device discovery, ACPI, AHCI/NVMe and a tiny LiamFS, USB HID and HDA foundations, e1000 diagnostic ring work, service processes, framebuffer rectangles and a serial shell. This is substantial native OS engineering, but device diagnostics and app readiness messages are not general-purpose drivers or fully functional desktop applications.
+- Host scripts build ISO/USB and a GPT/EFI bootable disk-image candidate, and exercise BIOS/UEFI QEMU boot, a host-built installer and interactive serial-shell smoke scenarios.
+
+## Critical risks and recommended sequence
+
+| Priority | Finding | Direction |
+| --- | --- | --- |
+| P0 | AHCI/NVMe writes a fixed diagnostic LBA at boot; LiamFS auto-formats fixed whole-disk LBAs when metadata is missing, and filesystem smoke probes delete/recreate paths. | This PR isolates destructive diagnostics to explicitly opted-in VM tests; replace with a bounded partition block device, GPT validation, explicit disk identity and installer confirmation, read-only recovery, transactional metadata, and tests for disks containing existing data. |
+| P0 | x86_64 syscall pointer checks validate a broad numerical user range rather than present/user/writable mappings. Kernel dereferences can fault or access supervisor mappings. | Introduce per-process page-table-aware copy_from_user/copy_to_user, recoverable fault handling, bounded string copying, and malicious-pointer regression tests. |
+| P0 | x86_64 boot checks NX availability but does not enable EFER.NXE or mark writable user data/stack NX; CR0.WP is not explicitly enabled. | Establish W^X, CR0.WP, no writable executable mappings (including aliases), guard pages, proper executable segment flags, safe syscall return, and later SMEP/SMAP and supported mitigation features. |
+| P0 | Global syscall stack/saved user RSP and polling routines are not a multicore-safe runtime. | Per-CPU kernel stacks and synchronization, APIC/SMP, FPU/SSE/XSAVE context isolation, bounded interrupts and preemption. |
+| P0 | Release readiness previously grepped test-script marker text instead of executing tests. Current branch tips have no associated Actions runs at review time. Secure Boot-capable and TPM-capable hardware are target requirements, not implemented trusted boot. | CI on each exact commit, actual serial test results and negative disk-write regression, immutable signed release manifest, verified boot and recovery. No release certification until the production gate can genuinely pass. |
+| P1 | 65,536 tracked 4 KiB physical pages cap the current allocator at 256 MiB, and freeing a page linearly searches free entries. Only 64 process records, 4 image pages (16 KiB), 8 open files per VFS state, 512-byte RAM file buffers, 16 LiamFS inodes. | Scalable physical and virtual allocators, reclaim/page cache, larger demand-backed stacks/heaps/files, storage capacity and fault stress tests. Low limits are not demonstrated memory efficiency. |
+| P1 | Kernel compiles at -O0; sleep uses a PAUSE polling loop; framebuffer fills individual pixels. | Benchmark optimized release builds separately from debug, event-driven waits, proper interrupt scheduling, dirty-region rendering, real GPU acceleration. |
+| P1 | Filesystem and userland lack general desktop permissions, production authentication, robust package/update trust and a full developer runtime. | Credentials/access control, service privileges, entropy and cryptography, signed updates, SDK/ABI documentation, libc/POSIX subset, native compiler/toolchain port. |
+| P2 | No accelerated GPU stack/Vulkan, broad game compatibility layer, full network protocol stack, or full application/audio ecosystem demonstrated. | Build hardware abstraction, DRM-like GPU interfaces and a supported userspace graphics implementation; TCP/IP, sockets, audio mixer and device support before games. |
+
+## Validation evidence and reproduction
+
+Host checks at review time: all 55 Production C translation units and all 63 development C translation units compiled using GCC with freestanding architecture flags and no warnings. This was an independent compile check, **not** the repository's Clang/NASM linked build. Shell syntax checks passed. The storage-safety mock-disk host regression passes, including exact opt-in tokens, default refusal, nonblank/read-error rejection, successful disposable formatting, and refusal on a subsequent ordinary boot.
+
+The environment lacked NASM, Clang/LLD, GRUB tooling, QEMU and OVMF, so build/link/boot, physical hardware, actual performance and complete runtime regression remain unverified. The draft must not be merged as a certified release solely on host checks.
+
+On a Linux host with toolchain, QEMU, OVMF, GRUB BIOS/EFI modules, xorriso, mtools and gdisk:
+
+```sh
+make check-storage-safety-host
+make check
+make check-x86_64-uefi
+make check-x86_64-disk-safety
+make check-x86_64-installed-disk
+make check-x86_64-installer
+make production-check
+```
+
+The storage smoke suite builds a separate destructive-test ISO and disposable disks. The normal-boot safety suite exercises both AHCI and NVMe images and compares them byte for byte afterwards. The production gate intentionally fails until a partition-aware writable installed system exists.
+
+## Resource goals (proposals, not measurements)
+
+Use a reproducible 4-core x86_64 QEMU configuration, then physical Intel and AMD systems. Record compressed/uncompressed ISO sizes, installed allocated bytes, idle resident memory and reclaimable cache separately, CPU idle residency, boot time, frame-time percentiles and audio underruns. First aim for a minimal shell/base system below 128 MiB idle and a usable accelerated desktop below 512 MiB idle; keep developer and game runtimes optional. Do not remove security protections or degrade functionality to meet a size target. Establish 4 GiB minimum as a compatibility target only once the allocator and device matrix actually support it.
+
+Start with stable native shell, safe install and recovery; then a native SDK and POSIX subset, networking, graphics and audio; finally a game compatibility strategy. Windows and Linux gaming/application compatibility is a separate, large undertaking, not implied by x86_64 or ELF support.

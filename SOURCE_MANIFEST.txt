@@ -1,8 +1,10 @@
+./.github/workflows/core-x86_64-safety.yml
 ./.gitignore
 ./Makefile
 ./SOURCE_MANIFEST.txt
 ./core/Makefile
 ./core/boot/grub-x86_64-exception-test.cfg
+./core/boot/grub-x86_64-storage-smoke.cfg
 ./core/boot/grub-x86_64.cfg
 ./core/boot/grub.cfg
 ./core/kernel/arch/i386/context.h
@@ -191,10 +193,13 @@
 ./core/userland/x86_64/timed/timed.asm
 ./core/userland/x86_64/windowd-service/windowd-service.asm
 ./core/userland/x86_64/windowd/windowd.asm
+./docs/architecture-and-readiness-audit.md
 ./scripts/build-x86_64-installed-image.sh
 ./scripts/build-x86_64-release.sh
 ./scripts/check-core.sh
 ./scripts/check-production-readiness.sh
+./scripts/check-storage-safety-host.sh
+./scripts/check-x86_64-disk-safety.sh
 ./scripts/check-x86_64-installed-disk.sh
 ./scripts/check-x86_64-installer.sh
 ./scripts/check-x86_64-uefi.sh
@@ -202,3 +207,4 @@
 ./scripts/install-x86_64-to-disk-image.sh
 ./scripts/package-source.sh
 ./scripts/print-x86_64-hardware-profile.sh
+./tests/storage_safety.c

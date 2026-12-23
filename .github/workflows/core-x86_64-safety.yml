@@ -1,0 +1,28 @@
+name: Core x86_64 safety and boot
+on:
+  pull_request:
+    branches: [development, Production]
+  push:
+    branches: [development]
+permissions:
+  contents: read
+jobs:
+  vm-and-host-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install build and VM dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang lld nasm grub-common grub-pc-bin grub-efi-amd64-bin xorriso qemu-system-x86 ovmf gdisk mtools ripgrep
+      - name: Host and disposable VM smoke checks
+        run: make check
+      - name: UEFI boot and normal boot disk safety
+        run: |
+          make check-x86_64-uefi
+          make check-x86_64-disk-safety
+      - name: Installed image and installer smoke
+        run: |
+          make check-x86_64-installed-disk
+          make check-x86_64-installer

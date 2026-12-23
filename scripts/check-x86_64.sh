@@ -3,13 +3,19 @@ set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CORE="$ROOT/core"
-LOG="${TMPDIR:-/tmp}/liam_os_x86_64_smoke.log"
-DISK="${TMPDIR:-/tmp}/liam_os_x86_64_smoke_disk.img"
-NVME_DISK="${TMPDIR:-/tmp}/liam_os_x86_64_smoke_nvme.img"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/liam-os-smoke.XXXXXXXX")"
+LOG="$WORK/serial.log"
+DISK="$WORK/ahci.img"
+NVME_DISK="$WORK/nvme.img"
+trap 'rm -f "$DISK" "$NVME_DISK"' EXIT
+trap 'exit 1' INT TERM
 
 cd "$CORE"
 make clean
-make x86_64-iso
+make x86_64-iso \
+  X86_64_ISO=build/x86_64/liam_os_x86_64_storage_smoke.iso \
+  X86_64_ISO_DIR=build/x86_64/iso-storage-smoke \
+  X86_64_GRUB_CFG=boot/grub-x86_64-storage-smoke.cfg
 
 rm -f "$LOG" "$DISK" "$NVME_DISK"
 truncate -s 64M "$DISK"
@@ -89,7 +95,7 @@ timeout 220s sh -c '
     -monitor none \
     -serial stdio \
     -boot d \
-    -cdrom build/x86_64/liam_os_x86_64.iso \
+    -cdrom build/x86_64/liam_os_x86_64_storage_smoke.iso \
     -device qemu-xhci,id=xhci \
     -device usb-kbd,bus=xhci.0 \
     -device usb-mouse,bus=xhci.0 \
@@ -122,6 +128,7 @@ require_marker() {
   fi
 }
 
+require_marker "Disposable storage smoke enabled: 1"
 require_marker "Liam_OS x86_64 shell online"
 require_marker "boot-pipeline: GRUB ready"
 require_marker "boot-pipeline: Kernel ready"

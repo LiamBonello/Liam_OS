@@ -22,7 +22,8 @@ Memory:
 Storage:
 - 64 GiB or larger disk minimum target for installation.
 - Supported boot/storage controller targets: AHCI SATA and NVMe.
-- Persistent LiamFS system volume with fsck/repair readiness is required.
+- Persistent LiamFS system volume with fsck/repair readiness is a future production requirement.
+- Normal boots deliberately leave physical storage offline. Writable storage diagnostics require the dedicated disposable-VM test ISO.
 
 Firmware and boot:
 - UEFI x86_64 boot capable firmware.
@@ -58,12 +59,14 @@ Network:
 - Wi-Fi and Bluetooth chipsets require future drivers.
 
 Installation media:
-- Raw USB image writing is supported through liam_os_x86_64_usb.img.
+- The USB artifact is intended for VM testing; do not boot on a computer with valuable disks.
 - Installed UEFI disk image validation is supported through liam_os_x86_64_installed.img.
 
 Current validation scope:
 - QEMU x86_64 BIOS/CSM smoke.
 - QEMU x86_64 UEFI smoke using OVMF.
 - QEMU installed-disk UEFI smoke.
-- Production readiness gate verifies release artifacts, UEFI boot, installer safety, persistent storage repair, USB HID boot paths, saved context, timer interrupt ring-3 frame capture, ACPI FADT power foundation, and daily-use app smoke coverage.
+- Development validation checks artifacts and runs VM smoke tests; these do not certify physical-hardware safety or production readiness.
+- Normal-boot disk safety test verifies attached throwaway AHCI/NVMe images are unchanged.
+- Production is blocked until partition-aware storage and a safe installed writable system are implemented.
 PROFILE

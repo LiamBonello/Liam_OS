@@ -1,0 +1,129 @@
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "boot_info.h"
+#include "block.h"
+#include "liamfs.h"
+
+#define SECTOR_COUNT 128U
+#define BOOT_MAGIC 0x36D76289U
+
+static u8 disk[SECTOR_COUNT][X86_64_BLOCK_SECTOR_SIZE];
+static u32 writes;
+static u32 fail_read_lba;
+static union {
+    u64 alignment;
+    u8 bytes[256];
+} boot_buffer;
+
+static void put32(u32 offset, u32 value)
+{
+    memcpy(boot_buffer.bytes + offset, &value, sizeof(value));
+}
+
+static u32 parse_storage_flag(const char *line, u32 malformed)
+{
+    struct x86_64_boot_summary summary;
+    u32 tag_size = 8U + (u32)strlen(line) + 1U;
+    u32 end = 8U + ((tag_size + 7U) & ~7U);
+
+    assert((uintptr_t)boot_buffer.bytes <= UINT32_MAX);
+    assert(end + 8U <= sizeof(boot_buffer.bytes));
+    memset(boot_buffer.bytes, 0, sizeof(boot_buffer.bytes));
+    put32(0U, end + 8U);
+    put32(8U, 1U);
+    put32(12U, tag_size);
+    memcpy(boot_buffer.bytes + 16U, line, strlen(line) + 1U);
+    put32(end, malformed ? 42U : 0U);
+    put32(end + 4U, malformed ? 4U : 8U);
+    x86_64_boot_info_parse(BOOT_MAGIC, (u32)(uintptr_t)boot_buffer.bytes, &summary);
+    return summary.storage_smoke_requested;
+}
+
+static u32 read_sector(void *context, u64 lba, void *buffer)
+{
+    (void)context;
+    if (lba >= SECTOR_COUNT || lba == fail_read_lba) {
+        return 0U;
+    }
+    memcpy(buffer, disk[lba], X86_64_BLOCK_SECTOR_SIZE);
+    return 1U;
+}
+
+static u32 write_sector(void *context, u64 lba, const void *buffer)
+{
+    (void)context;
+    if (lba >= SECTOR_COUNT) {
+        return 0U;
+    }
+    ++writes;
+    memcpy(disk[lba], buffer, X86_64_BLOCK_SECTOR_SIZE);
+    return 1U;
+}
+
+static void initialize_block(void)
+{
+    struct x86_64_block_state state;
+    u8 sector[X86_64_BLOCK_SECTOR_SIZE];
+    x86_64_block_init(&state);
+    assert(x86_64_block_register_device(0U, X86_64_BLOCK_SECTOR_SIZE, 1U,
+                                       NULL, read_sector, write_sector) == 1U);
+    assert(x86_64_block_read_sector(0U, 0U, sector) == 1U);
+}
+
+static void reset_disk(void)
+{
+    memset(disk, 0, sizeof(disk));
+    writes = 0U;
+    fail_read_lba = SECTOR_COUNT;
+    initialize_block();
+}
+
+int main(void)
+{
+    struct x86_64_liamfs_state state;
+
+    assert(parse_storage_flag("liam.x86_64.shell=interactive", 0U) == 0U);
+    assert(parse_storage_flag("liam.x86_64.storage=disposable-smoke", 0U) == 1U);
+    assert(parse_storage_flag("liam.x86_64.shell=interactive liam.x86_64.storage=disposable-smoke", 0U) == 1U);
+    assert(parse_storage_flag("not-liam.x86_64.storage=disposable-smoke", 0U) == 0U);
+    assert(parse_storage_flag("liam.x86_64.storage=disposable-smoke-no", 0U) == 0U);
+    assert(parse_storage_flag("liam.x86_64.storage=disposable-smoke", 1U) == 0U);
+
+    reset_disk();
+    x86_64_liamfs_mount_and_smoke(&state, 0U, 0U);
+    assert(state.mounted == 0U && writes == 0U);
+
+    reset_disk();
+    disk[80][7] = 0xa5U;
+    x86_64_liamfs_mount_and_smoke(&state, 0U, 1U);
+    assert(state.mounted == 0U && state.formatted == 0U && writes == 0U);
+    assert(disk[80][7] == 0xa5U);
+
+    reset_disk();
+    disk[0][510] = 0x55U;
+    disk[0][511] = 0xaaU;
+    initialize_block();
+    x86_64_liamfs_mount_and_smoke(&state, 0U, 1U);
+    assert(state.mounted == 0U && writes == 0U);
+
+    reset_disk();
+    fail_read_lba = 80U;
+    x86_64_liamfs_mount_and_smoke(&state, 0U, 1U);
+    assert(state.mounted == 0U && writes == 0U);
+
+    reset_disk();
+    x86_64_liamfs_mount_and_smoke(&state, 0U, 1U);
+    assert(state.mounted == 1U && state.formatted == 1U && writes > 0U);
+    assert(state.smoke_ok == 1U);
+
+    /* A subsequent ordinary boot must not modify even a recognized filesystem. */
+    writes = 0U;
+    x86_64_liamfs_mount_and_smoke(&state, 0U, 0U);
+    assert(state.mounted == 0U && writes == 0U);
+
+    puts("PASS: storage opt-in tokens, fail-closed mount, nonblank/unreadable disk, disposable formatting");
+    return 0;
+}

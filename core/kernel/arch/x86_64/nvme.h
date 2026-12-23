@@ -50,7 +50,8 @@ struct x86_64_nvme_state {
 };
 
 void x86_64_nvme_probe(struct x86_64_nvme_state *state,
-                       const struct x86_64_storage_hw_state *storage);
+                       const struct x86_64_storage_hw_state *storage,
+                       u32 disposable_smoke);
 void x86_64_nvme_publish_state(const struct x86_64_nvme_state *state);
 const struct x86_64_nvme_state *x86_64_nvme_get_state(void);
 u32 x86_64_nvme_read_sector(struct x86_64_nvme_state *state,

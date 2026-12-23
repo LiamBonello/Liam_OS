@@ -593,6 +593,32 @@ static void run_fsck(void)
          (liamfs_state.fsck_ok != 0U)) ? 1U : 0U;
 }
 
+/* Never interpret an unknown or unreadable volume as a blank filesystem. */
+static u32 format_region_is_blank(void)
+{
+    if (x86_64_block_read_sector(liamfs_device_id, 0ULL, liamfs_scratch) == 0U) {
+        return 0U;
+    }
+    for (u32 i = 0U; i < X86_64_BLOCK_SECTOR_SIZE; ++i) {
+        if (liamfs_scratch[i] != 0U) {
+            return 0U;
+        }
+    }
+
+    for (u64 lba = LIAMFS_SUPERBLOCK_BACKUP_LBA;
+         lba < LIAMFS_DATA_START_LBA + LIAMFS_INODE_COUNT; ++lba) {
+        if (x86_64_block_read_sector(liamfs_device_id, lba, liamfs_scratch) == 0U) {
+            return 0U;
+        }
+        for (u32 i = 0U; i < X86_64_BLOCK_SECTOR_SIZE; ++i) {
+            if (liamfs_scratch[i] != 0U) {
+                return 0U;
+            }
+        }
+    }
+    return 1U;
+}
+
 static u32 mount_filesystem(u32 block_device_id)
 {
     liamfs_device_id = block_device_id;
@@ -607,7 +633,7 @@ static u32 mount_filesystem(u32 block_device_id)
 
     if (valid_superblock(liamfs_sector) == 0U) {
         if (repair_primary_superblock_from_backup() == 0U) {
-            if (format_filesystem() == 0U) {
+            if (format_region_is_blank() == 0U || format_filesystem() == 0U) {
                 return 0U;
             }
             liamfs_state.formatted = 1U;
@@ -638,6 +664,9 @@ static u32 mount_filesystem(u32 block_device_id)
     liamfs_state.mounted = liamfs_state.root_inode_ready;
     if (liamfs_state.mounted != 0U) {
         run_fsck();
+        if (liamfs_state.fsck_ok == 0U) {
+            liamfs_state.mounted = 0U;
+        }
     }
     return liamfs_state.mounted;
 }
@@ -888,11 +917,12 @@ static void run_smoke(void)
          (liamfs_state.integrity_ok != 0U)) ? 1U : 0U;
 }
 
-void x86_64_liamfs_mount_and_smoke(struct x86_64_liamfs_state *state, u32 block_device_id)
+void x86_64_liamfs_mount_and_smoke(struct x86_64_liamfs_state *state, u32 block_device_id,
+                                   u32 disposable_smoke)
 {
     clear_bytes(&liamfs_state, sizeof(liamfs_state));
     liamfs_state.initialized = 1U;
-    if (mount_filesystem(block_device_id) != 0U) {
+    if (disposable_smoke != 0U && mount_filesystem(block_device_id) != 0U) {
         run_smoke();
     }
 

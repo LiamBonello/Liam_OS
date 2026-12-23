@@ -37,7 +37,8 @@ struct x86_64_liamfs_state {
     u32 smoke_ok;
 };
 
-void x86_64_liamfs_mount_and_smoke(struct x86_64_liamfs_state *state, u32 block_device_id);
+void x86_64_liamfs_mount_and_smoke(struct x86_64_liamfs_state *state, u32 block_device_id,
+                                   u32 disposable_smoke);
 u32 x86_64_liamfs_create_file(const char *name);
 u32 x86_64_liamfs_write_file(const char *name, const void *data, u32 size);
 u32 x86_64_liamfs_read_file(const char *name, void *buffer, u32 buffer_size, u32 *bytes_read);
