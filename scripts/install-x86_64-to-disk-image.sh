@@ -3,7 +3,8 @@ set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CORE="$ROOT/core"
-WORK="${TMPDIR:-/tmp}/liam_os_disk_image_install.$$"
+WORK=""
+STAGED=""
 ESP_OFFSET_BYTES=1048576
 ESP_SIZE_SECTORS=131072
 DISK_SIZE="${LIAM_OS_INSTALL_DISK_SIZE:-96M}"
@@ -22,7 +23,8 @@ require_tool() {
 }
 
 cleanup() {
-  rm -rf "$WORK"
+  [ -z "$WORK" ] || rm -rf -- "$WORK"
+  [ -z "$STAGED" ] || rm -f -- "$STAGED"
 }
 
 confirm_target() {
@@ -57,7 +59,7 @@ validate_target() {
     exit 1
   fi
 
-  if [ -e "$target" ] && [ ! -f "$target" ]; then
+  if [ -L "$target" ] || { [ -e "$target" ] && [ ! -f "$target" ]; }; then
     printf '%s\n' "Target must be a regular disk image file: $target" >&2
     exit 1
   fi
@@ -94,7 +96,14 @@ if [ -z "$TARGET" ]; then
   exit 1
 fi
 
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+
+# Resolve the parent before changing directory; check the final path without
+# following a symlink. Output is always a new regular file, never a device.
+PARENT="$(cd -P -- "$(dirname -- "$TARGET")" && pwd -P)"
+TARGET="$PARENT/$(basename -- "$TARGET")"
+validate_target "$TARGET"
 
 require_tool grub-mkstandalone
 require_tool mcopy
@@ -102,23 +111,23 @@ require_tool mformat
 require_tool mmd
 require_tool sgdisk
 require_tool truncate
-
-validate_target "$TARGET"
+require_tool mktemp
+require_tool mv
 confirm_target "$TARGET"
 
 cd "$CORE"
 make x86_64-iso
 
-rm -rf "$WORK"
-mkdir -p "$WORK"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/liam-image.XXXXXXXX")"
+STAGED="$(mktemp "$PARENT/.liam-image.XXXXXXXX")"
 
 cat > "$WORK/grub.cfg" <<'GRUBCFG'
 set timeout=0
 set default=0
 
-menuentry "Liam_OS x86_64 installed" {
-    search --file --no-floppy --set=root /boot/kernel.elf
-    multiboot2 /boot/kernel.elf liam.x86_64.shell=interactive
+menuentry "Liam_OS x86_64 live (experimental)" {
+    search --file --no-floppy --set=root /liam_os/kernel.elf
+    multiboot2 /liam_os/kernel.elf liam.x86_64.shell=interactive
     boot
 }
 GRUBCFG
@@ -129,18 +138,23 @@ grub-mkstandalone \
   -o "$WORK/BOOTX64.EFI" \
   "boot/grub/grub.cfg=$WORK/grub.cfg"
 
-rm -f "$TARGET"
-truncate -s "$DISK_SIZE" "$TARGET"
+truncate -s "$DISK_SIZE" "$STAGED"
 sgdisk --clear \
   --new=1:2048:+64M \
   --typecode=1:EF00 \
   --change-name=1:LIAM_OS_ESP \
-  "$TARGET" >/dev/null
+  "$STAGED" >/dev/null
 
-mformat -i "$TARGET@@$ESP_OFFSET_BYTES" -F -h 64 -s 32 -n 64 -c 1 ::
-mmd -i "$TARGET@@$ESP_OFFSET_BYTES" ::/EFI ::/EFI/BOOT ::/boot ::/boot/grub
-mcopy -i "$TARGET@@$ESP_OFFSET_BYTES" "$WORK/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
-mcopy -i "$TARGET@@$ESP_OFFSET_BYTES" "$CORE/build/x86_64/kernel.elf" ::/boot/kernel.elf
-mcopy -i "$TARGET@@$ESP_OFFSET_BYTES" "$WORK/grub.cfg" ::/boot/grub/grub.cfg
+mformat -i "$STAGED@@$ESP_OFFSET_BYTES" -F -h 64 -s 32 -n 64 -c 1 ::
+mmd -i "$STAGED@@$ESP_OFFSET_BYTES" ::/EFI ::/EFI/BOOT ::/boot ::/boot/grub ::/liam_os
+mcopy -i "$STAGED@@$ESP_OFFSET_BYTES" "$WORK/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
+mcopy -i "$STAGED@@$ESP_OFFSET_BYTES" "$CORE/build/x86_64/kernel.elf" ::/liam_os/kernel.elf
+mcopy -i "$STAGED@@$ESP_OFFSET_BYTES" "$WORK/grub.cfg" ::/boot/grub/grub.cfg
+
+# Replace an existing image atomically only after the new image is complete.
+# -T also prevents accidentally moving the new file into a directory.
+validate_target "$TARGET"
+mv -fT -- "$STAGED" "$TARGET"
+STAGED=""
 
 printf '%s\n' "$TARGET"

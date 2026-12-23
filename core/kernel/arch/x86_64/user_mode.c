@@ -150,6 +150,17 @@ u64 x86_64_user_mode_syscall_entry(struct x86_64_syscall_frame *frame)
         return X86_64_SYSCALL_RET_ENOSYS;
     }
 
+    /* Refuse invalid SYSRET targets while still on the kernel stack. */
+    if (!x86_64_syscall_user_range_ok(frame->user_rip, 1ULL) ||
+        frame->user_rsp < X86_64_USER_STACK_TOP - X86_64_USER_PAGE_BYTES ||
+        frame->user_rsp > X86_64_USER_STACK_TOP) {
+        frame->exit_requested = 1U;
+        frame->result = X86_64_SYSCALL_RET_EFAULT;
+        state->exit_code = 1U;
+        return frame->result;
+    }
+    /* Preserve ordinary arithmetic flags and IF, not privileged/debug flags. */
+    frame->user_rflags = (frame->user_rflags & 0xCD5ULL) | 0x202ULL;
     u64 result = x86_64_syscall_dispatch_frame(&active_dispatcher, frame);
 
     state->syscall_count = active_dispatcher.dispatch_calls;

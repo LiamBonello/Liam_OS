@@ -41,11 +41,10 @@ check_file "dist/liam_os_x86_64_installed.img" "checked installed-disk image exi
 check_file "dist/liam_os_x86_64_hardware_profile.txt" "hardware compatibility profile exists in dist/"
 check_file "dist/SHA256SUMS" "release checksums exist"
 
-if [ -f "dist/liam_os_x86_64.iso" ] && [ -f "dist/liam_os_x86_64_usb.img" ] &&
-   cmp -s "dist/liam_os_x86_64.iso" "dist/liam_os_x86_64_usb.img"; then
-  pass "USB image is byte-identical to checked hybrid ISO"
+if [ -f "dist/liam_os_x86_64_usb.img" ] && make check-x86_64-usb; then
+  pass "raw GPT/EFI USB image boots in a 2 GiB UEFI VM"
 else
-  fail "USB image matches checked hybrid ISO"
+  fail "raw GPT/EFI USB image boot"
 fi
 
 if [ -f "dist/SHA256SUMS" ]; then
@@ -99,10 +98,10 @@ else
 fi
 # Inspecting test source for marker strings is not evidence that a guest booted.
 # Run real checks. These establish a development baseline, not a production certification.
-if make check-storage-safety-host; then
-  pass "host storage safety regressions passed"
+if make check-storage-safety-host check-memory-safety-host check-installer-safety-host; then
+  pass "host storage, memory and installer safety regressions passed"
 else
-  fail "host storage safety regressions"
+  fail "host safety regressions"
 fi
 if make check-x86_64; then
   pass "disposable VM runtime smoke passed"

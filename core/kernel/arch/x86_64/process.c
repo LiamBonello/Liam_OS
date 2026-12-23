@@ -15,12 +15,13 @@
 #define X86_64_PROCESS_PAGE_PRESENT 0x001ULL
 #define X86_64_PROCESS_PAGE_WRITABLE 0x002ULL
 #define X86_64_PROCESS_PAGE_USER 0x004ULL
+#define X86_64_PROCESS_PAGE_NO_EXECUTE (1ULL << 63U)
 #define X86_64_PROCESS_USER_TABLE_FLAGS \
     (X86_64_PROCESS_PAGE_PRESENT | X86_64_PROCESS_PAGE_WRITABLE | X86_64_PROCESS_PAGE_USER)
 #define X86_64_PROCESS_USER_CODE_FLAGS \
     (X86_64_PROCESS_PAGE_PRESENT | X86_64_PROCESS_PAGE_USER)
 #define X86_64_PROCESS_USER_STACK_FLAGS \
-    (X86_64_PROCESS_PAGE_PRESENT | X86_64_PROCESS_PAGE_WRITABLE | X86_64_PROCESS_PAGE_USER)
+    (X86_64_PROCESS_PAGE_PRESENT | X86_64_PROCESS_PAGE_WRITABLE | X86_64_PROCESS_PAGE_USER | X86_64_PROCESS_PAGE_NO_EXECUTE)
 
 __attribute__((naked)) static void x86_64_process_enter_stack(
     u64 stack_top __attribute__((unused)),
@@ -136,14 +137,14 @@ static u32 entry_user_accessible(u64 entry)
 
 static u32 entry_points_to(u64 entry, u64 page)
 {
-    return ((entry & ~(X86_64_USER_PAGE_BYTES - 1ULL)) == page) ? 1U : 0U;
+    return ((entry & X86_64_USER_PTE_ADDRESS) == page) ? 1U : 0U;
 }
 
 static u64 user_code_flags_for_bitmap(u32 page_index, u32 writable_page_bitmap)
 {
     u64 flags = X86_64_PROCESS_USER_CODE_FLAGS;
     if ((writable_page_bitmap & (1U << page_index)) != 0U) {
-        flags |= X86_64_PROCESS_PAGE_WRITABLE;
+        flags |= X86_64_PROCESS_PAGE_WRITABLE | X86_64_PROCESS_PAGE_NO_EXECUTE;
     }
 
     return flags;
@@ -645,7 +646,7 @@ static u32 validate_user_page_tables(const struct x86_64_process *process)
             entry_present(code_pt[pt_index]) == 0U ||
             entry_user_accessible(code_pt[pt_index]) == 0U ||
             entry_points_to(code_pt[pt_index], process->user_code_pages[i]) == 0U ||
-            (code_pt[pt_index] & 0xFFFULL) != process->user_code_page_flags[i]) {
+            (code_pt[pt_index] & (0x7ULL | X86_64_PROCESS_PAGE_NO_EXECUTE)) != process->user_code_page_flags[i]) {
             code_pages_ok = 0U;
         }
     }
@@ -670,6 +671,7 @@ static u32 validate_user_page_tables(const struct x86_64_process *process)
             (entry_present(stack_pt[stack_pt_index]) != 0U) &&
             (entry_user_accessible(stack_pt[stack_pt_index]) != 0U) &&
             (entry_points_to(stack_pt[stack_pt_index], process->user_stack_page) != 0U) &&
+            ((stack_pt[stack_pt_index] & (0x7ULL | X86_64_PROCESS_PAGE_NO_EXECUTE)) == X86_64_PROCESS_USER_STACK_FLAGS) &&
             (validate_kernel_mappings(process) != 0U)) ? 1U : 0U;
 }
 

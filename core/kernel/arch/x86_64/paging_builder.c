@@ -6,11 +6,12 @@
 #define X86_64_PAGE_WRITABLE 0x002ULL
 #define X86_64_PAGE_USER 0x004ULL
 #define X86_64_PAGE_HUGE 0x080ULL
+#define X86_64_PAGE_NO_EXECUTE (1ULL << 63U)
 #define X86_64_TABLE_FLAGS (X86_64_PAGE_PRESENT | X86_64_PAGE_WRITABLE)
 #define X86_64_USER_TABLE_FLAGS (X86_64_TABLE_FLAGS | X86_64_PAGE_USER)
 #define X86_64_HUGE_PAGE_FLAGS (X86_64_TABLE_FLAGS | X86_64_PAGE_HUGE)
 #define X86_64_USER_CODE_FLAGS (X86_64_PAGE_PRESENT | X86_64_PAGE_USER)
-#define X86_64_USER_STACK_FLAGS (X86_64_PAGE_PRESENT | X86_64_PAGE_WRITABLE | X86_64_PAGE_USER)
+#define X86_64_USER_STACK_FLAGS (X86_64_PAGE_PRESENT | X86_64_PAGE_WRITABLE | X86_64_PAGE_USER | X86_64_PAGE_NO_EXECUTE)
 #define X86_64_PAGE_MASK (X86_64_PAGE_SIZE - 1ULL)
 #define X86_64_HUGE_PAGE_MASK (X86_64_HUGE_PAGE_SIZE - 1ULL)
 #define X86_64_EMBEDDED_INIT_ELF_MAX_BYTES 65536U
@@ -293,6 +294,7 @@ static void load_embedded_user_image(struct x86_64_paging_builder_state *state)
         state->elf64_program_header_ok =
             ((load_phdr->type == X86_64_ELF_PROGRAM_TYPE_LOAD) &&
              ((load_phdr->flags & 1U) != 0U) &&
+             ((load_phdr->flags & 2U) == 0U) &&
              (load_phdr->alignment == X86_64_USER_PAGE_BYTES)) ? 1U : 0U;
         state->elf64_entry_ok =
             ((header->entry == X86_64_USER_CODE_BASE) &&
@@ -466,7 +468,7 @@ void x86_64_paging_builder_init(struct x86_64_paging_builder_state *state,
         direct_pages = X86_64_PAGING_BUILDER_ENTRIES;
     }
     for (u32 i = 0; i < direct_pages; ++i) {
-        builder_direct_pd[i] = ((u64)i * X86_64_HUGE_PAGE_SIZE) | X86_64_HUGE_PAGE_FLAGS;
+        builder_direct_pd[i] = ((u64)i * X86_64_HUGE_PAGE_SIZE) | X86_64_HUGE_PAGE_FLAGS | X86_64_PAGE_NO_EXECUTE;
     }
 
     state->framebuffer_requested =

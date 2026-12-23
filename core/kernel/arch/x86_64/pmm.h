@@ -5,7 +5,7 @@
 #include "memory_layout.h"
 #include "types.h"
 
-#define X86_64_PMM_MAX_TRACKED_PAGES 65536U
+#define X86_64_PMM_MAX_TRACKED_PAGES (X86_64_BOOTSTRAP_IDENTITY_MAP_BYTES / X86_64_PAGE_SIZE)
 #define X86_64_PMM_INVALID_PAGE 0ULL
 
 struct x86_64_pmm_state {

@@ -60,6 +60,13 @@ void x86_64_pmm_plan_init(
             continue;
         }
 
+        /* Until dynamic physical mappings exist, only plan mapped memory. */
+        if (region_end > layout->bootstrap_identity_map_bytes) {
+            region_end = layout->bootstrap_identity_map_bytes;
+        }
+        if (region->base >= region_end || region_end <= reserved_below) {
+            continue;
+        }
         u64 start = region->base;
         if (start < reserved_below) {
             start = reserved_below;

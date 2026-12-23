@@ -43,7 +43,8 @@ make check-x86_64-installer
 
 mkdir -p "$DIST"
 cp "$ISO_SRC" "$ISO_OUT"
-cp "$ISO_SRC" "$USB_OUT"
+make x86_64-usb-image
+make check-x86_64-usb
 sh "$ROOT/scripts/print-x86_64-hardware-profile.sh" > "$HARDWARE_PROFILE"
 
 (
@@ -62,7 +63,7 @@ sh "$ROOT/scripts/print-x86_64-hardware-profile.sh" > "$HARDWARE_PROFILE"
   printf '%s\n' ""
   printf '%s\n' "Artifacts:"
   printf '%s\n' "- liam_os_x86_64.iso: GRUB rescue ISO for optical/VM boot and USB writing tools"
-  printf '%s\n' "- liam_os_x86_64_usb.img: byte-identical hybrid image copy for raw pendrive writing"
+  printf '%s\n' "- liam_os_x86_64_usb.img: raw GPT/FAT UEFI live image (not a physical-disk installer)"
   printf '%s\n' "- liam_os_x86_64_installed.img: non-destructive QEMU-validated UEFI installed-disk image"
   printf '%s\n' "- liam_os_x86_64_hardware_profile.txt: target laptop/desktop compatibility profile"
   printf '%s\n' "- SHA256SUMS: checksum file for boot artifacts"
@@ -75,6 +76,8 @@ sh "$ROOT/scripts/print-x86_64-hardware-profile.sh" > "$HARDWARE_PROFILE"
   printf '%s\n' "- make check-x86_64-uefi passed before these artifacts were copied"
   printf '%s\n' "- make check-x86_64-installed-disk passed before these artifacts were copied"
   printf '%s\n' "- make check-x86_64-disk-safety and make check-x86_64-installer passed"
+  printf '%s\n' "- make check-x86_64-usb passed in a 2 GiB UEFI VM"
+  printf 'Source commit: %s\n' "$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
   printf '%s\n' "- Experimental VM images only: normal boot holds storage offline; not a production release."
   printf '%s\n' "- The current boot paths are BIOS/CSM GRUB multiboot2 and UEFI GRUB multiboot2"
   printf '%s\n' ""

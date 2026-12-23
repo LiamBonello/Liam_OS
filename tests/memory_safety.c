@@ -1,0 +1,82 @@
+#include <assert.h>
+#include <stdio.h>
+#include "pmm.h"
+#include "user_access.h"
+
+static u64 tables[4][512];
+
+static const u64 *mock_map(u64 physical, void *context)
+{
+    (void)context;
+    if (physical < 4096ULL || physical > 16384ULL || physical % 4096ULL) {
+        return NULL;
+    }
+    return tables[physical / 4096ULL - 1ULL];
+}
+
+static void test_user_access(void)
+{
+    const u64 va = X86_64_USER_CODE_BASE;
+    tables[0][0] = 8192ULL | 7ULL;
+    tables[1][0] = 12288ULL | 7ULL;
+    tables[2][2] = 16384ULL | 7ULL;
+    tables[3][0] = 20480ULL | 5ULL;
+    tables[3][1] = 24576ULL | 7ULL;
+    assert(x86_64_user_access_range_ok(4096, va, 4096, 0, mock_map, NULL));
+    assert(!x86_64_user_access_range_ok(4096, va, 1, 1, mock_map, NULL));
+    assert(x86_64_user_access_range_ok(4096, va + 4096, 4096, 1, mock_map, NULL));
+    assert(x86_64_user_access_range_ok(4096, va + 4095, 2, 0, mock_map, NULL));
+    assert(!x86_64_user_access_range_ok(4096, va + 4095, 2, 1, mock_map, NULL));
+    assert(!x86_64_user_access_range_ok(4096, va + 8191, 2, 0, mock_map, NULL));
+    assert(!x86_64_user_access_range_ok(4096, va, ~0ULL, 0, mock_map, NULL));
+    assert(!x86_64_user_access_range_ok(4096, X86_64_USER_CANONICAL_LIMIT, 1, 0, mock_map, NULL));
+    assert(!x86_64_user_access_range_ok(4096, va - 1, 1, 0, mock_map, NULL));
+    assert(x86_64_user_access_range_ok(4096, 0, 0, 1, mock_map, NULL));
+    tables[2][2] = 16384ULL | 3ULL;
+    assert(!x86_64_user_access_range_ok(4096, va, 1, 0, mock_map, NULL));
+    tables[2][2] = 16384ULL | 5ULL;
+    assert(!x86_64_user_access_range_ok(4096, va + 4096, 1, 1, mock_map, NULL));
+    tables[2][2] = 16384ULL | 7ULL | 128ULL;
+    assert(!x86_64_user_access_range_ok(4096, va, 1, 0, mock_map, NULL));
+    tables[2][2] = 32768ULL | 7ULL;
+    assert(!x86_64_user_access_range_ok(4096, va, 1, 0, mock_map, NULL));
+}
+
+static void test_pmm(void)
+{
+    struct x86_64_boot_summary info = {0};
+    struct x86_64_memory_layout layout = {.kernel_end = 0x200000ULL};
+    info.boot_info_addr = 0x200800U;
+    info.total_size = 4096U;
+    info.memory_region_count = 5U;
+    info.memory_regions[0] = (struct x86_64_memory_region){0x200000, 0x4000, 1};
+    info.memory_regions[1] = (struct x86_64_memory_region){0x203800, 1, 2};
+    info.memory_regions[2] = (struct x86_64_memory_region){0x400000, 0x201000, 1};
+    info.memory_regions[3] = (struct x86_64_memory_region){0x3FFFF000, 0x100000000ULL, 1};
+    info.memory_regions[4] = info.memory_regions[0]; /* overlapping entries */
+    x86_64_pmm_init(&info, &layout);
+    assert(x86_64_pmm_get_state()->tracked_pages == 3);
+    assert(x86_64_pmm_get_state()->dropped_pages > 0);
+    assert(!x86_64_pmm_free_page(0x200000));
+    assert(!x86_64_pmm_free_page(0x203000));
+    assert(!x86_64_pmm_free_page(0x400000));
+    assert(!x86_64_pmm_free_page(0x80000000));
+    assert(!x86_64_pmm_free_page(0x800000));
+    assert(x86_64_pmm_alloc_page() == 0x3FFFF000);
+    assert(x86_64_pmm_alloc_page() == 0x600000);
+    assert(x86_64_pmm_alloc_page() == 0x202000);
+    assert(!x86_64_pmm_alloc_page());
+    assert(x86_64_pmm_free_page(0x600000));
+    assert(!x86_64_pmm_free_page(0x600000));
+    assert(x86_64_pmm_get_state()->duplicate_free_rejects == 1);
+    assert(x86_64_pmm_alloc_page() == 0x600000);
+    assert(!x86_64_pmm_alloc_page());
+}
+
+int main(void)
+{
+    test_user_access();
+    test_pmm();
+    puts("Memory safety host regression passed");
+    return 0;
+}

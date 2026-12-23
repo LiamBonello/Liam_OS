@@ -11,6 +11,7 @@
 #include "syscall.h"
 #include "types.h"
 #include "userland.h"
+#include "user_access.h"
 #include "vfs.h"
 
 #define X86_64_SYSCALL_RET_OK 0ULL
@@ -124,24 +125,12 @@ struct x86_64_syscall_dispatch_state {
 
 static inline u32 x86_64_syscall_user_range_ok(u64 address, u64 size)
 {
-    if (size == 0ULL) {
-        return 1U;
-    }
+    return x86_64_user_access_current(address, size, 0U);
+}
 
-    if (address < X86_64_USER_CODE_BASE) {
-        return 0U;
-    }
-
-    u64 end = address + size;
-    if (end < address) {
-        return 0U;
-    }
-
-    if (end > X86_64_USER_CANONICAL_LIMIT) {
-        return 0U;
-    }
-
-    return 1U;
+static inline u32 x86_64_syscall_user_write_range_ok(u64 address, u64 size)
+{
+    return x86_64_user_access_current(address, size, 1U);
 }
 
 static inline u32 x86_64_syscall_user_cstring_valid(u64 user_address, u64 max_bytes)
@@ -533,6 +522,7 @@ static inline u32 x86_64_syscall_load_exec_elf(struct x86_64_syscall_dispatch_st
 
     u32 load_seen = 0U;
     u32 entry_segment_seen = 0U;
+    u32 executable_page_bitmap = 0U;
     u64 image_bytes = 0ULL;
     for (u16 i = 0U; i < header->program_header_count; ++i) {
         const struct x86_64_elf_program_header *candidate =
@@ -550,6 +540,8 @@ static inline u32 x86_64_syscall_load_exec_elf(struct x86_64_syscall_dispatch_st
             segment_end > (X86_64_USER_CODE_BASE + X86_64_USER_IMAGE_MAX_BYTES) ||
             candidate->alignment != X86_64_USER_PAGE_BYTES ||
             candidate->file_size > candidate->memory_size ||
+            ((candidate->flags & (X86_64_ELF_PF_W | X86_64_ELF_PF_X)) ==
+             (X86_64_ELF_PF_W | X86_64_ELF_PF_X)) ||
             x86_64_syscall_image_range_fits(candidate->offset, candidate->file_size, image_size) == 0U) {
             return 0U;
         }
@@ -562,8 +554,15 @@ static inline u32 x86_64_syscall_load_exec_elf(struct x86_64_syscall_dispatch_st
             if (page_index >= X86_64_USER_IMAGE_MAX_PAGES) {
                 return 0U;
             }
+            u32 bit = 1U << page_index;
             if ((candidate->flags & X86_64_ELF_PF_W) != 0U) {
-                state->exec_user_writable_page_bitmap |= (1U << page_index);
+                state->exec_user_writable_page_bitmap |= bit;
+            }
+            if ((candidate->flags & X86_64_ELF_PF_X) != 0U) {
+                executable_page_bitmap |= bit;
+            }
+            if (state->exec_user_writable_page_bitmap & executable_page_bitmap) {
+                return 0U;
             }
         }
 
@@ -675,7 +674,7 @@ static inline void x86_64_syscall_dispatch_init(struct x86_64_syscall_dispatch_s
     state->exec_target_cr3 = 0ULL;
     state->last_syscall = 0ULL;
     state->last_result = 0ULL;
-    state->sample_user_buffer = X86_64_USER_CODE_BASE;
+    state->sample_user_buffer = X86_64_USER_STACK_TOP - X86_64_USER_PAGE_BYTES;
     state->sample_kernel_pointer = 0xFFFF800000100000ULL;
 }
 
@@ -736,7 +735,7 @@ static inline u64 x86_64_syscall_dispatch(struct x86_64_syscall_dispatch_state *
         return state->last_result;
 
     case X86_64_SYSCALL_SERVICE_READ:
-        if (x86_64_syscall_user_range_ok(arg1, arg2) == 0U) {
+        if (x86_64_syscall_user_write_range_ok(arg1, arg2) == 0U) {
             state->last_result = X86_64_SYSCALL_RET_EFAULT;
             return state->last_result;
         }
@@ -758,7 +757,7 @@ static inline u64 x86_64_syscall_dispatch(struct x86_64_syscall_dispatch_state *
 
     case X86_64_SYSCALL_SERVICE_STAT:
         if (x86_64_syscall_user_path_ok(arg0) == 0U ||
-            x86_64_syscall_user_range_ok(arg1, sizeof(u64)) == 0U) {
+            x86_64_syscall_user_write_range_ok(arg1, sizeof(u64)) == 0U) {
             state->last_result = X86_64_SYSCALL_RET_EFAULT;
             return state->last_result;
         }
@@ -770,7 +769,7 @@ static inline u64 x86_64_syscall_dispatch(struct x86_64_syscall_dispatch_state *
             state->last_result = X86_64_SYSCALL_RET_EINVAL;
             return state->last_result;
         }
-        if (x86_64_syscall_user_range_ok(arg1, arg2) == 0U) {
+        if (x86_64_syscall_user_write_range_ok(arg1, arg2) == 0U) {
             state->last_result = X86_64_SYSCALL_RET_EFAULT;
             return state->last_result;
         }
@@ -908,7 +907,7 @@ static inline u64 x86_64_syscall_dispatch(struct x86_64_syscall_dispatch_state *
         return state->last_result;
 
     case X86_64_SYSCALL_SERVICE_PS:
-        if (x86_64_syscall_user_range_ok(arg0, arg1) == 0U) {
+        if (x86_64_syscall_user_write_range_ok(arg0, arg1) == 0U) {
             state->last_result = X86_64_SYSCALL_RET_EFAULT;
             return state->last_result;
         }
@@ -917,8 +916,8 @@ static inline u64 x86_64_syscall_dispatch(struct x86_64_syscall_dispatch_state *
         return state->last_result;
 
     case X86_64_SYSCALL_SERVICE_WAIT: {
-        if (x86_64_syscall_user_range_ok(arg0, sizeof(u32)) == 0U ||
-            x86_64_syscall_user_range_ok(arg1, sizeof(u32)) == 0U) {
+        if (x86_64_syscall_user_write_range_ok(arg0, sizeof(u32)) == 0U ||
+            x86_64_syscall_user_write_range_ok(arg1, sizeof(u32)) == 0U) {
             state->last_result = X86_64_SYSCALL_RET_EFAULT;
             return state->last_result;
         }
@@ -938,7 +937,7 @@ static inline u64 x86_64_syscall_dispatch(struct x86_64_syscall_dispatch_state *
     }
 
     case X86_64_SYSCALL_SERVICE_DESKTOP_STATUS:
-        if (x86_64_syscall_user_range_ok(arg0, arg1) == 0U) {
+        if (x86_64_syscall_user_write_range_ok(arg0, arg1) == 0U) {
             state->last_result = X86_64_SYSCALL_RET_EFAULT;
             return state->last_result;
         }
@@ -976,7 +975,7 @@ static inline u64 x86_64_syscall_dispatch(struct x86_64_syscall_dispatch_state *
     }
 
     case X86_64_SYSCALL_SERVICE_INPUT_STATUS:
-        if (x86_64_syscall_user_range_ok(arg0, arg1) == 0U) {
+        if (x86_64_syscall_user_write_range_ok(arg0, arg1) == 0U) {
             state->last_result = X86_64_SYSCALL_RET_EFAULT;
             return state->last_result;
         }
@@ -992,7 +991,7 @@ static inline u64 x86_64_syscall_dispatch(struct x86_64_syscall_dispatch_state *
             state->last_result = X86_64_SYSCALL_RET_EINVAL;
             return state->last_result;
         }
-        if (x86_64_syscall_user_range_ok(arg0, byte_count) == 0U) {
+        if (x86_64_syscall_user_write_range_ok(arg0, byte_count) == 0U) {
             state->last_result = X86_64_SYSCALL_RET_EFAULT;
             return state->last_result;
         }
@@ -1023,7 +1022,7 @@ static inline u64 x86_64_syscall_dispatch(struct x86_64_syscall_dispatch_state *
         return state->last_result;
 
     case X86_64_SYSCALL_SERVICE_AUDIO_STATUS:
-        if (x86_64_syscall_user_range_ok(arg0, arg1) == 0U) {
+        if (x86_64_syscall_user_write_range_ok(arg0, arg1) == 0U) {
             state->last_result = X86_64_SYSCALL_RET_EFAULT;
             return state->last_result;
         }
@@ -1032,7 +1031,7 @@ static inline u64 x86_64_syscall_dispatch(struct x86_64_syscall_dispatch_state *
         return state->last_result;
 
     case X86_64_SYSCALL_SERVICE_DEVICE_STATUS:
-        if (x86_64_syscall_user_range_ok(arg0, arg1) == 0U) {
+        if (x86_64_syscall_user_write_range_ok(arg0, arg1) == 0U) {
             state->last_result = X86_64_SYSCALL_RET_EFAULT;
             return state->last_result;
         }

@@ -71,6 +71,7 @@ ISR_ERR 30
 ISR_NOERR 31
 
 x86_64_isr_common:
+    cld
     push rax
     push rbx
     push rcx
@@ -136,6 +137,7 @@ IRQ_STUB 14
 IRQ_STUB 15
 
 x86_64_irq_common:
+    cld
     push rax
     push rbx
     push rcx
@@ -186,6 +188,7 @@ x86_64_irq_common:
 
 x86_64_syscall_entry_stub:
     cli
+    cld
     mov [rel x86_64_syscall_saved_user_rsp], rsp
     lea rsp, [rel x86_64_syscall_stack_top]
     sub rsp, X86_64_SYSCALL_STACK_BYTES
@@ -273,8 +276,8 @@ x86_64_syscall_entry_stub:
 .maybe_switch_cr3:
     cmp r9d, 1
     jne .sysret_to_user
-    mov rax, cr3
-    mov [rel x86_64_user_mode_kernel_cr3], rax
+    mov r10, cr3
+    mov [rel x86_64_user_mode_kernel_cr3], r10
     mov cr3, r8
 
 .sysret_to_user:

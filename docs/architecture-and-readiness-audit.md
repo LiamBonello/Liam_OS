@@ -2,7 +2,7 @@
 
 **Reviewed snapshots:** Production `1b99847b71f535096453a1a397e58e18b381b52e`; development `e51c8ed3e79bd9e23f3b37299a8de382ecc6f0ae`.
 
-**Status: experimental native x86_64 OS, not production-ready.** Boot only in a VM with disposable disk-image files. Never pass physical disks through to the guest. The normal image in this safety branch has persistent storage deliberately offline pending a partition-aware storage implementation. The destructive storage-smoke image is not a distributable OS.
+**Status: experimental native x86_64 OS, not production-ready.** Boot only in a VM with disposable disk-image files. Never pass physical disks through to the guest. The normal image in the consolidated Production branch has persistent storage deliberately offline pending a partition-aware storage implementation. The destructive storage-smoke image is not a distributable OS.
 
 ## Architecture
 
@@ -50,3 +50,15 @@ The storage smoke suite builds a separate destructive-test ISO and disposable di
 Use a reproducible 4-core x86_64 QEMU configuration, then physical Intel and AMD systems. Record compressed/uncompressed ISO sizes, installed allocated bytes, idle resident memory and reclaimable cache separately, CPU idle residency, boot time, frame-time percentiles and audio underruns. First aim for a minimal shell/base system below 128 MiB idle and a usable accelerated desktop below 512 MiB idle; keep developer and game runtimes optional. Do not remove security protections or degrade functionality to meet a size target. Establish 4 GiB minimum as a compatibility target only once the allocator and device matrix actually support it.
 
 Start with stable native shell, safe install and recovery; then a native SDK and POSIX subset, networking, graphics and audio; finally a game compatibility strategy. Windows and Linux gaming/application compatibility is a separate, large undertaking, not implied by x86_64 or ELF support.
+
+## Consolidated Production follow-up
+
+The former development and storage-safety histories have been fast-forwarded into Production. Production is the sole intended long-lived branch; no release should be promoted solely because the branch is named Production.
+
+- The physical allocator now tracks only currently mapped RAM (first 1 GiB), excludes the boot-info and replaced identity aperture, rejects reserved and duplicate frees, and uses 64 KiB of bitmaps in place of a 512 KiB stack of page addresses. RAM beyond the window is still not usable by the kernel.
+- The syscall boundary now walks active page tables, checks effective user/read-write permissions, and rejects unmapped and noncanonical ranges. The checks assume the current single-core address-space lifetime; recoverable fault handling and SMP-safe copying remain necessary.
+- NX and CR0.WP are enabled before replacement page tables, and user stack/writable ELF pages and the direct map are non-executable. W+X ELF segments and overlapping writable/executable pages are rejected. Kernel identity aliases and non-writable non-executable ELF segments still require a complete W^X design.
+- The regular-file image builder refuses symlinks, stages its output and replaces it only after successful creation. The raw USB image uses a GPT/FAT EFI system partition with removable-media BOOTX64.EFI. It is not a partitioning installer or a persistent OS.
+- CI on Production builds and tests the actual USB artifact in a 2 GiB UEFI VM before uploading it with hashes and source commit. Physical laptop boot, USB input, secure boot, power management, GPU acceleration and installation are not certified.
+
+See [USB and installation readiness](usb-and-installation.md) for reproduction and the remaining install gate.

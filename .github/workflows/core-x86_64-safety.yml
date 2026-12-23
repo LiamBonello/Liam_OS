@@ -1,28 +1,40 @@
 name: Core x86_64 safety and boot
 on:
   pull_request:
-    branches: [development, Production]
+    branches: [Production]
   push:
-    branches: [development]
+    branches: [Production]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   vm-and-host-checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install build and VM dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential clang lld nasm grub-common grub-pc-bin grub-efi-amd64-bin xorriso qemu-system-x86 ovmf gdisk mtools ripgrep
-      - name: Host and disposable VM smoke checks
-        run: make check
-      - name: UEFI boot and normal boot disk safety
+      - name: Build and verify experimental live USB artifacts
         run: |
-          make check-x86_64-uefi
-          make check-x86_64-disk-safety
-      - name: Installed image and installer smoke
-        run: |
-          make check-x86_64-installed-disk
-          make check-x86_64-installer
+          make x86_64-release
+          cd dist
+          sha256sum -c SHA256SUMS
+      - name: Upload tested live image (not production-certified)
+        if: github.ref == 'refs/heads/Production' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: liam-os-experimental-x86_64-${{ github.sha }}
+          path: |
+            dist/liam_os_x86_64.iso
+            dist/liam_os_x86_64_usb.img
+            dist/liam_os_x86_64_installed.img
+            dist/liam_os_x86_64_hardware_profile.txt
+            dist/liam_os_x86_64_release.txt
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30

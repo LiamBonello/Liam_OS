@@ -19,6 +19,7 @@
 #include "pmm.h"
 #include "runtime.h"
 #include "storage_hw.h"
+#include "syscall_msr.h"
 #include "tss.h"
 #include "user_mode.h"
 
@@ -850,6 +851,21 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     x86_64_serial_write_line("boot-pipeline: GRUB ready");
     x86_64_serial_write_line("boot-pipeline: Kernel ready");
     x86_64_cpuid_state_init(&cpuid_state);
+    /* NX is a required baseline feature; do not activate NX entries on a CPU
+     * that lacks it. WP also applies user read-only mappings to ring 0. */
+    if (!cpuid_state.has_nx || !cpuid_state.has_msr) {
+        x86_64_serial_write_line("Unsupported CPU: NX and MSR are required");
+        for (;;) {
+            __asm__ volatile ("cli; hlt");
+        }
+    }
+    u64 efer = x86_64_syscall_read_msr(X86_64_MSR_IA32_EFER);
+    x86_64_syscall_write_msr(X86_64_MSR_IA32_EFER, efer | (1ULL << 11U));
+    u64 cr0;
+    __asm__ volatile ("movq %%cr0, %0" : "=r"(cr0));
+    cr0 |= 1ULL << 16U;
+    __asm__ volatile ("movq %0, %%cr0" :: "r"(cr0) : "memory");
+    x86_64_serial_write_line("Memory protection: NX and supervisor write protect enabled");
     x86_64_acpi_probe(&acpi_state);
     x86_64_pci_scan(&pci_state);
     x86_64_storage_hw_init(&storage_hw_state, &pci_state);
