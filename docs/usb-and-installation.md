@@ -20,6 +20,8 @@ cd dist
 sha256sum -c SHA256SUMS
 ```
 
+The builder creates the FAT32 filesystem inside a separate 64 MiB file and places it within the GPT ESP, then checks the completed image before replacing any existing artifact.
+
 The build produces:
 - `liam_os_x86_64_usb.img`: raw 96 MiB GPT/FAT UEFI live image by default; UEFI removable-media executable at EFI/BOOT/BOOTX64.EFI.
 - `liam_os_x86_64.iso`: GRUB BIOS/UEFI optical/VM image.

@@ -5,10 +5,30 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/liam-installer-host.XXXXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 trap 'exit 1' INT TERM
 mkdir "$WORK/bin" "$WORK/output"
-for tool in grub-mkstandalone mcopy mformat mmd sgdisk; do
+for tool in grub-mkstandalone mcopy mmd; do
   printf '%s\n' '#!/bin/sh' 'exit 0' > "$WORK/bin/$tool"
   chmod +x "$WORK/bin/$tool"
 done
+# Use independent synthetic GPT and FAT boot sectors, not a bypass of the
+# production validator. The mocked filesystem formatter requires the bounded
+# standalone partition file and the exact declared sector count.
+export LIAM_TEST_FIXTURE="$ROOT/tests/gpt_image_fixture.py"
+cat > "$WORK/bin/sgdisk" <<'MOCK'
+#!/bin/sh
+set -eu
+for arg in "$@"; do target="$arg"; done
+exec python3 "$LIAM_TEST_FIXTURE" gpt "$target"
+MOCK
+cat > "$WORK/bin/mformat" <<'MOCK'
+#!/bin/sh
+set -eu
+[ "$1" = "-i" ]
+target="$2"
+shift 2
+[ "$1" = "-F" ] && [ "$2" = "-T" ] && [ "$3" = "131072" ]
+exec python3 "$LIAM_TEST_FIXTURE" fat "$target"
+MOCK
+chmod +x "$WORK/bin/sgdisk" "$WORK/bin/mformat"
 printf '%s\n' '#!/bin/sh' 'exit 1' > "$WORK/bin/make"
 chmod +x "$WORK/bin/make"
 export PATH="$WORK/bin:$PATH"
@@ -37,6 +57,12 @@ printf '%s\n' '#!/bin/sh' 'exit 0' > "$WORK/bin/make"
 LIAM_OS_INSTALL_DISK_SIZE=96M "$ROOT/scripts/install-x86_64-to-disk-image.sh" --yes relative.img >/dev/null
 test -f relative.img
 test "$(wc -c < relative.img)" -eq 100663296
+"$ROOT/scripts/check-gpt-image.sh" relative.img
+# Corrupt the image after validation and ensure rejection.
+printf '\000' | dd of=relative.img bs=1 seek=512 conv=notrunc status=none
+if "$ROOT/scripts/check-gpt-image.sh" relative.img >/dev/null 2>&1; then
+  echo "Corrupted GPT accepted" >&2; exit 1
+fi
 # Mid-build image writer failure must leave the previous file unmodified.
 printf '%s\n' '#!/bin/sh' 'exit 1' > "$WORK/bin/mcopy"
 if "$ROOT/scripts/install-x86_64-to-disk-image.sh" --yes existing.img >/dev/null 2>&1; then

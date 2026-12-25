@@ -1,0 +1,65 @@
+"""Synthetic structures for host-side installer/validator tests only."""
+import os
+import struct
+import sys
+import uuid
+import zlib
+
+SECTOR = 512
+ESP_BEGIN = 2048
+ESP_SECTORS = 131072
+
+
+def make_gpt(path):
+    size = os.path.getsize(path)
+    assert size % SECTOR == 0
+    n = size // SECTOR
+    assert n > ESP_BEGIN + ESP_SECTORS + 33
+    entries = bytearray(16384)
+    entries[:16] = uuid.UUID("c12a7328-f81f-11d2-ba4b-00a0c93ec93b").bytes_le
+    entries[16:32] = uuid.UUID("dca89a76-40d2-48f3-ac3e-83a563c18168").bytes_le
+    struct.pack_into("<QQ", entries, 32, ESP_BEGIN, ESP_BEGIN + ESP_SECTORS - 1)
+    guid = uuid.UUID("8a7f74c6-11e7-48cf-8ae4-fce8c0958fef").bytes_le
+
+    def header(lba, other, array):
+        data = bytearray(SECTOR)
+        struct.pack_into(
+            "<8sIIIIQQQQ16sQIII", data, 0, b"EFI PART", 0x10000, 92, 0, 0,
+            lba, other, 34, n - 34, guid, array, 128, 128, zlib.crc32(entries),
+        )
+        struct.pack_into("<I", data, 16, zlib.crc32(data[:92]))
+        return data
+
+    mbr = bytearray(SECTOR)
+    mbr[450] = 0xee
+    struct.pack_into("<II", mbr, 454, 1, n - 1)
+    mbr[510:] = b"\x55\xaa"
+    with open(path, "r+b") as output:
+        for lba, data in (
+            (0, mbr), (1, header(1, n-1, 2)), (2, entries),
+            (n - 33, entries), (n - 1, header(n - 1, 1, n - 33)),
+        ):
+            output.seek(lba * SECTOR)
+            output.write(data)
+
+
+def make_fat(path):
+    assert os.path.getsize(path) == ESP_SECTORS * SECTOR
+    data = bytearray(SECTOR)
+    struct.pack_into("<H", data, 11, SECTOR)
+    data[13] = 1  # sectors per cluster
+    struct.pack_into("<H", data, 14, 32)  # reserved sectors
+    data[16] = 2  # FAT copies
+    data[21] = 0xf8
+    struct.pack_into("<II", data, 28, ESP_BEGIN, ESP_SECTORS)
+    struct.pack_into("<I", data, 36, 1024)  # FAT sectors
+    struct.pack_into("<I", data, 44, 2)  # root directory cluster
+    struct.pack_into("<HH", data, 48, 1, 6)
+    data[510:] = b"\x55\xaa"
+    with open(path, "r+b") as output:
+        output.write(data)
+
+
+if __name__ == "__main__":
+    action, path = sys.argv[1:]
+    {"gpt": make_gpt, "fat": make_fat}[action](path)

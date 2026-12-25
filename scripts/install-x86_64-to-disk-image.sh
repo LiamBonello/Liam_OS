@@ -5,8 +5,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CORE="$ROOT/core"
 WORK=""
 STAGED=""
-ESP_OFFSET_BYTES=1048576
+ESP_START_LBA=2048
 ESP_SIZE_SECTORS=131072
+ESP_SIZE_BYTES=$((ESP_SIZE_SECTORS * 512))
 DISK_SIZE="${LIAM_OS_INSTALL_DISK_SIZE:-96M}"
 CONFIRM_TEXT="INSTALL LIAM_OS"
 ASSUME_YES=0
@@ -113,6 +114,9 @@ require_tool sgdisk
 require_tool truncate
 require_tool mktemp
 require_tool mv
+require_tool dd
+require_tool wc
+require_tool "${CC:-cc}"
 confirm_target "$TARGET"
 
 cd "$CORE"
@@ -140,16 +144,28 @@ grub-mkstandalone \
 
 truncate -s "$DISK_SIZE" "$STAGED"
 sgdisk --clear \
-  --new=1:2048:+64M \
+  --new="1:$ESP_START_LBA:+64M" \
   --typecode=1:EF00 \
   --change-name=1:LIAM_OS_ESP \
   "$STAGED" >/dev/null
 
-mformat -i "$STAGED@@$ESP_OFFSET_BYTES" -F -h 64 -s 32 -n 64 -c 1 ::
-mmd -i "$STAGED@@$ESP_OFFSET_BYTES" ::/EFI ::/EFI/BOOT ::/boot ::/boot/grub ::/liam_os
-mcopy -i "$STAGED@@$ESP_OFFSET_BYTES" "$WORK/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
-mcopy -i "$STAGED@@$ESP_OFFSET_BYTES" "$CORE/build/x86_64/kernel.elf" ::/liam_os/kernel.elf
-mcopy -i "$STAGED@@$ESP_OFFSET_BYTES" "$WORK/grub.cfg" ::/boot/grub/grub.cfg
+# Build the filesystem in an isolated file of exactly the partition size.
+# Formatting or copying FAT files must never reach either GPT copy.
+ESP="$WORK/esp.img"
+truncate -s "$ESP_SIZE_BYTES" "$ESP"
+mformat -i "$ESP" -F -T "$ESP_SIZE_SECTORS" -h 64 -s 32 -c 1 -H "$ESP_START_LBA" ::
+mmd -i "$ESP" ::/EFI ::/EFI/BOOT ::/boot ::/boot/grub ::/liam_os
+mcopy -i "$ESP" "$WORK/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
+mcopy -i "$ESP" "$CORE/build/x86_64/kernel.elf" ::/liam_os/kernel.elf
+mcopy -i "$ESP" "$WORK/grub.cfg" ::/boot/grub/grub.cfg
+if [ "$(wc -c < "$ESP")" -ne "$ESP_SIZE_BYTES" ]; then
+  printf '%s\n' "Unexpected EFI filesystem size" >&2
+  exit 1
+fi
+dd if="$ESP" of="$STAGED" bs=512 seek="$ESP_START_LBA" count="$ESP_SIZE_SECTORS" conv=notrunc status=none
+
+# Independently verify the actual completed disk; refuse to publish malformed images.
+"$ROOT/scripts/check-gpt-image.sh" "$STAGED"
 
 # Replace an existing image atomically only after the new image is complete.
 # -T also prevents accidentally moving the new file into a directory.

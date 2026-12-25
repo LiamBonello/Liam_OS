@@ -19,6 +19,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential clang lld nasm grub-common grub-pc-bin grub-efi-amd64-bin xorriso qemu-system-x86 ovmf gdisk mtools ripgrep
+      - name: Validate raw USB image layout with real tooling
+        run: make x86_64-usb-image
       - name: Build and verify experimental live USB artifacts
         run: |
           make x86_64-release
