@@ -8,12 +8,17 @@ STAGED=""
 ESP_START_LBA=2048
 ESP_SIZE_SECTORS=131072
 ESP_SIZE_BYTES=$((ESP_SIZE_SECTORS * 512))
+ROOT_START_LBA=$((ESP_START_LBA + ESP_SIZE_SECTORS))
+ROOT_SIZE_SECTORS=32768
+ROOT_SIZE_BYTES=$((ROOT_SIZE_SECTORS * 512))
+LIAMFS_TYPE_GUID=fa96ba3a-1410-4fb9-a3f0-3845ab23a796
+INSTALLED=0
 DISK_SIZE="${LIAM_OS_INSTALL_DISK_SIZE:-96M}"
 CONFIRM_TEXT="INSTALL LIAM_OS"
 ASSUME_YES=0
 
 usage() {
-  printf '%s\n' "Usage: $0 [--yes] TARGET_IMAGE" >&2
+  printf '%s\n' "Usage: $0 [--yes] [--installed] TARGET_IMAGE" >&2
 }
 
 require_tool() {
@@ -69,6 +74,10 @@ validate_target() {
 TARGET=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --installed)
+      INSTALLED=1
+      shift
+      ;;
     --yes)
       ASSUME_YES=1
       shift
@@ -143,11 +152,11 @@ grub-mkstandalone \
   "boot/grub/grub.cfg=$WORK/grub.cfg"
 
 truncate -s "$DISK_SIZE" "$STAGED"
-sgdisk --clear \
-  --new="1:$ESP_START_LBA:+64M" \
-  --typecode=1:EF00 \
-  --change-name=1:LIAM_OS_ESP \
-  "$STAGED" >/dev/null
+set -- --clear --new="1:$ESP_START_LBA:+64M" --typecode=1:EF00 --change-name=1:LIAM_OS_ESP
+if [ "$INSTALLED" -eq 1 ]; then
+  set -- "$@" --new="2:$ROOT_START_LBA:+16M" --typecode="2:$LIAMFS_TYPE_GUID" --change-name=2:LIAM_OS_ROOT
+fi
+sgdisk "$@" "$STAGED" >/dev/null
 
 # Build the filesystem in an isolated file of exactly the partition size.
 # Formatting or copying FAT files must never reach either GPT copy.
@@ -165,7 +174,16 @@ fi
 dd if="$ESP" of="$STAGED" bs=512 seek="$ESP_START_LBA" count="$ESP_SIZE_SECTORS" conv=notrunc status=none
 
 # Independently verify the actual completed disk; refuse to publish malformed images.
-"$ROOT/scripts/check-gpt-image.sh" "$STAGED"
+if [ "$INSTALLED" -eq 1 ]; then
+  ROOT_IMAGE="$WORK/root.img"
+  truncate -s "$ROOT_SIZE_BYTES" "$ROOT_IMAGE"
+  "$ROOT/scripts/check-gpt-image.sh" --format-root "$ROOT_IMAGE"
+  [ "$(wc -c < "$ROOT_IMAGE")" -eq "$ROOT_SIZE_BYTES" ]
+  dd if="$ROOT_IMAGE" of="$STAGED" bs=512 seek="$ROOT_START_LBA" count="$ROOT_SIZE_SECTORS" conv=notrunc status=none
+  "$ROOT/scripts/check-gpt-image.sh" --installed "$STAGED"
+else
+  "$ROOT/scripts/check-gpt-image.sh" "$STAGED"
+fi
 
 # Replace an existing image atomically only after the new image is complete.
 # -T also prevents accidentally moving the new file into a directory.

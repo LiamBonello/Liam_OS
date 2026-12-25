@@ -6,6 +6,13 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include "gpt.h"
+#include "liamfs.h"
+
+#define ROOT_START_LBA 133120ULL
+#define ROOT_SECTORS 32768ULL
+static const u8 liamfs_guid[] = {0x3a,0xba,0x96,0xfa,0x10,0x14,0xb9,0x4f,
+                                 0xa3,0xf0,0x38,0x45,0xab,0x23,0xa7,0x96};
+static const char install_marker[] = "storage.persistent=liamfs\n" ;
 
 static struct x86_64_gpt_table table;
 
@@ -17,14 +24,81 @@ static u32 read_image(void *context, u64 lba, void *buffer)
                  (off_t)(lba * X86_64_BLOCK_SECTOR_SIZE)) == X86_64_BLOCK_SECTOR_SIZE;
 }
 
+static u32 write_image(void *context, u64 lba, const void *buffer)
+{
+    int fd = *(int *)context;
+    return lba < ROOT_SECTORS &&
+           pwrite(fd, buffer, X86_64_BLOCK_SECTOR_SIZE,
+                  (off_t)(lba * X86_64_BLOCK_SECTOR_SIZE)) == X86_64_BLOCK_SECTOR_SIZE;
+}
+
+static int verify_root(u32 device)
+{
+    char content[sizeof(install_marker)];
+    u32 count = 0U;
+    return x86_64_liamfs_mount_read_only(device) &&
+           x86_64_liamfs_directory_contains("home") &&
+           x86_64_liamfs_read_file("etc/liam.conf", content, sizeof(content), &count) &&
+           count == sizeof(install_marker)-1U &&
+           !memcmp(content, install_marker, count);
+}
+
+/* Provision only an exact-size, genuinely blank regular partition image.
+ * It is never invoked on the parent disk or a block device. */
+static int format_root(const char *path)
+{
+    int fd = open(path, O_RDWR | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) { perror("open root image"); return 1; }
+    struct stat st;
+    struct x86_64_block_state block;
+    u8 sector[X86_64_BLOCK_SECTOR_SIZE];
+    int ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+             (u64)st.st_size == ROOT_SECTORS * X86_64_BLOCK_SECTOR_SIZE;
+    for (u64 lba = 0U; ok && lba < ROOT_SECTORS; ++lba) {
+        ok = read_image(&fd, lba, sector);
+        for (u32 j = 0U; ok && j < sizeof(sector); ++j) ok = sector[j] == 0U;
+    }
+    if (ok) {
+        x86_64_block_init(&block);
+        ok = x86_64_block_register_device(0U, 512U, ROOT_SECTORS, 1U,
+                                            &fd, read_image, write_image) &&
+             x86_64_liamfs_provision_blank(0U) &&
+             x86_64_liamfs_ensure_directory("etc") &&
+             x86_64_liamfs_ensure_directory("home") &&
+             x86_64_liamfs_ensure_file("etc/liam.conf", install_marker,
+                                      sizeof(install_marker)-1U) &&
+             fsync(fd) == 0;
+    }
+    if (ok) {
+        x86_64_block_init(&block);
+        ok = x86_64_block_register_device(0U, 512U, ROOT_SECTORS, 0U,
+                                            &fd, read_image, NULL) && verify_root(0U);
+    }
+    close(fd);
+    if (!ok) {
+        fprintf(stderr, "Refusing to provision nonblank, invalid or unwritable root image: %s\n", path);
+        return 1;
+    }
+    puts("PASS: isolated LiamFS root provisioned and remounted read-only");
+    return 0;
+}
+
+static u32 read_root(void *context, u64 relative_lba, void *buffer)
+{
+    return x86_64_gpt_partition_read(&table, 1U, read_image, context, relative_lba, buffer);
+}
+
 int main(int argc, char **argv)
 {
     static const u8 esp_guid[] = {0x28,0x73,0x2a,0xc1,0x1f,0xf8,0xd2,0x11,
                                  0xba,0x4b,0x00,0xa0,0xc9,0x3e,0xc9,0x3b};
     struct stat st;
     u8 sector[X86_64_BLOCK_SECTOR_SIZE];
-    if (argc != 2) return 2;
-    int fd = open(argv[1], O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (argc == 3 && !strcmp(argv[1], "--format-root")) return format_root(argv[2]);
+    int installed = argc == 3 && !strcmp(argv[1], "--installed");
+    if (argc != 2 && !installed) return 2;
+    const char *path = argv[installed ? 2 : 1];
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) { perror("open image"); return 1; }
     const char *reason = NULL;
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
@@ -33,7 +107,7 @@ int main(int argc, char **argv)
     } else if (!x86_64_gpt_read(read_image, &fd,
                                (u64)st.st_size / X86_64_BLOCK_SECTOR_SIZE, &table)) {
         reason = "protective MBR or GPT header/array validation failed";
-    } else if (table.count != 1U ||
+    } else if (table.count != (installed ? 2U : 1U) ||
                memcmp(table.partitions[0].type_guid, esp_guid, sizeof(esp_guid)) ||
                table.partitions[0].first_lba != 2048U ||
                table.partitions[0].last_lba != 2048U + 131072U - 1U) {
@@ -63,11 +137,25 @@ int main(int argc, char **argv)
             reason = "invalid or out-of-partition FAT32 geometry";
         }
     }
+    if (!reason && installed) {
+        if (memcmp(table.partitions[1].type_guid, liamfs_guid, sizeof(liamfs_guid)) ||
+            table.partitions[1].first_lba != ROOT_START_LBA ||
+            table.partitions[1].last_lba != ROOT_START_LBA + ROOT_SECTORS - 1U) {
+            reason = "unexpected LiamFS partition type, location or size";
+        } else {
+            struct x86_64_block_state block;
+            x86_64_block_init(&block);
+            if (!x86_64_block_register_device(0U, 512U, ROOT_SECTORS, 0U,
+                                              &fd, read_root, NULL) || !verify_root(0U))
+                reason = "LiamFS root is corrupt or missing installation marker";
+        }
+    }
     close(fd);
     if (reason != NULL) {
-        fprintf(stderr, "Invalid Liam OS GPT/FAT32 boot image: %s (%s)\n", argv[1], reason);
+        fprintf(stderr, "Invalid Liam OS GPT/FAT32 boot image: %s (%s)\n", path, reason);
         return 1;
     }
     puts("PASS: raw image has matching GPT copies, bounded EFI partition and FAT32 geometry");
+    if (installed) puts("PASS: installed image LiamFS partition mounts read-only through GPT bounds");
     return 0;
 }

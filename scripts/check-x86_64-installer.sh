@@ -38,7 +38,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 mkdir -p "$WORK"
-"$ROOT/scripts/install-x86_64-to-disk-image.sh" --yes "$IMAGE" >/dev/null
+"$ROOT/scripts/install-x86_64-to-disk-image.sh" --yes --installed "$IMAGE" >/dev/null
 
 OVMF_CODE="$(find_ovmf_code || true)"
 if [ -z "$OVMF_CODE" ]; then

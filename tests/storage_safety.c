@@ -129,6 +129,56 @@ int main(void)
     assert(state.mounted == 1U && state.formatted == 1U && writes > 0U);
     assert(state.smoke_ok == 1U);
 
+    /* Nested files survive a fresh mount and read-only mounts never write. */
+    const char contents[] = "persistent data";
+    assert(x86_64_liamfs_ensure_directory("etc/nested"));
+    assert(x86_64_liamfs_ensure_file("etc/nested/data", contents, sizeof(contents)));
+    initialize_block();
+    writes = 0U;
+    assert(x86_64_liamfs_mount_read_only(0U));
+    assert(x86_64_liamfs_get_state()->read_only);
+    assert(x86_64_liamfs_get_state()->fsck_ok);
+    u32 count = 0U;
+    assert(x86_64_liamfs_read_file("etc/nested/data", sector, sizeof(sector), &count));
+    assert(count == sizeof(contents) && memcmp(sector, contents, count) == 0);
+    assert(!x86_64_liamfs_create_file("new"));
+    assert(!x86_64_liamfs_create_directory("newdir"));
+    assert(!x86_64_liamfs_write_file("etc/nested/data", contents, sizeof(contents)));
+    assert(!x86_64_liamfs_delete("etc/nested/data"));
+    assert(writes == 0U);
+
+    /* A corrupt inode cannot redirect I/O or disclose beyond one sector. */
+    u8 saved[X86_64_BLOCK_SECTOR_SIZE];
+    memcpy(saved, disk[68], sizeof(saved));
+    assert(disk[68][0] == 1U); /* nested/data is inode 3 */
+    disk[68][8] = 0xffU; disk[68][9] = 0xffU;
+    initialize_block();
+    assert(!x86_64_liamfs_mount_read_only(0U) && writes == 0U);
+    memcpy(disk[68], saved, sizeof(saved));
+    disk[68][16] = 64U; /* point into superblock */
+    initialize_block();
+    assert(!x86_64_liamfs_mount_read_only(0U) && writes == 0U);
+    memcpy(disk[68], saved, sizeof(saved));
+
+    /* Root directory self-reference and bad backup are both rejected. */
+    memcpy(saved, disk[96], sizeof(saved));
+    disk[96][4] = 0U;
+    initialize_block();
+    assert(!x86_64_liamfs_mount_read_only(0U) && writes == 0U);
+    memcpy(disk[96], saved, sizeof(saved));
+    disk[63][0] = 0U;
+    initialize_block();
+    assert(!x86_64_liamfs_mount_read_only(0U) && writes == 0U);
+    assert(disk[63][0] == 0U);
+    reset_disk();
+    assert(!x86_64_liamfs_mount_read_only(0U) && writes == 0U);
+    assert(x86_64_liamfs_provision_blank(0U));
+    assert(x86_64_liamfs_get_state()->formatted && writes > 0U);
+    assert(!x86_64_liamfs_provision_blank(0U)); /* no reformat */
+    initialize_block();
+    assert(x86_64_liamfs_mount_read_only(0U));
+    assert(x86_64_liamfs_get_state()->mounted);
+
     /* A subsequent ordinary boot must not modify even a recognized filesystem. */
     writes = 0U;
     x86_64_liamfs_mount_and_smoke(&state, 0U, 0U);

@@ -31,7 +31,7 @@ require_marker() {
 }
 
 "$ROOT/scripts/build-x86_64-installed-image.sh" >/dev/null
-"$ROOT/scripts/check-gpt-image.sh" "$IMAGE"
+"$ROOT/scripts/check-gpt-image.sh" --installed "$IMAGE"
 
 OVMF_CODE="$(find_ovmf_code || true)"
 if [ -z "$OVMF_CODE" ]; then

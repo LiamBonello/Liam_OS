@@ -10,7 +10,7 @@ ESP_BEGIN = 2048
 ESP_SECTORS = 131072
 
 
-def make_gpt(path):
+def make_gpt(path, installed=False):
     size = os.path.getsize(path)
     assert size % SECTOR == 0
     n = size // SECTOR
@@ -19,6 +19,12 @@ def make_gpt(path):
     entries[:16] = uuid.UUID("c12a7328-f81f-11d2-ba4b-00a0c93ec93b").bytes_le
     entries[16:32] = uuid.UUID("dca89a76-40d2-48f3-ac3e-83a563c18168").bytes_le
     struct.pack_into("<QQ", entries, 32, ESP_BEGIN, ESP_BEGIN + ESP_SECTORS - 1)
+    if installed:
+        root_start = ESP_BEGIN + ESP_SECTORS
+        assert n > root_start + 32768 + 33
+        entries[128:144] = uuid.UUID("fa96ba3a-1410-4fb9-a3f0-3845ab23a796").bytes_le
+        entries[144:160] = uuid.UUID("47b9a67c-7c5c-4c41-98a9-1cbc64797682").bytes_le
+        struct.pack_into("<QQ", entries, 160, root_start, root_start + 32768 - 1)
     guid = uuid.UUID("8a7f74c6-11e7-48cf-8ae4-fce8c0958fef").bytes_le
 
     def header(lba, other, array):
@@ -62,4 +68,4 @@ def make_fat(path):
 
 if __name__ == "__main__":
     action, path = sys.argv[1:]
-    {"gpt": make_gpt, "fat": make_fat}[action](path)
+    {"gpt": make_gpt, "gpt-installed": lambda p: make_gpt(p, True), "fat": make_fat}[action](path)

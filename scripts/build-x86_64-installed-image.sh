@@ -7,4 +7,4 @@ IMAGE="$DIST/liam_os_x86_64_installed.img"
 
 mkdir -p "$DIST"
 
-exec "$ROOT/scripts/install-x86_64-to-disk-image.sh" --yes "$IMAGE"
+exec "$ROOT/scripts/install-x86_64-to-disk-image.sh" --yes --installed "$IMAGE"

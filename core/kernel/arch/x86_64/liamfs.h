@@ -8,6 +8,7 @@ struct x86_64_liamfs_state {
     u32 block_ready;
     u32 formatted;
     u32 mounted;
+    u32 read_only;
     u32 superblock_valid;
     u32 backup_superblock_valid;
     u32 backup_superblock_written;
@@ -37,6 +38,10 @@ struct x86_64_liamfs_state {
     u32 smoke_ok;
 };
 
+/* Provision only an explicitly selected, known disposable/isolated volume.
+ * Mounting existing data is strictly read-only; never repairs or formats. */
+u32 x86_64_liamfs_provision_blank(u32 block_device_id);
+u32 x86_64_liamfs_mount_read_only(u32 block_device_id);
 void x86_64_liamfs_mount_and_smoke(struct x86_64_liamfs_state *state, u32 block_device_id,
                                    u32 disposable_smoke);
 u32 x86_64_liamfs_create_file(const char *name);

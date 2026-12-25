@@ -16,8 +16,12 @@ export LIAM_TEST_FIXTURE="$ROOT/tests/gpt_image_fixture.py"
 cat > "$WORK/bin/sgdisk" <<'MOCK'
 #!/bin/sh
 set -eu
-for arg in "$@"; do target="$arg"; done
-exec python3 "$LIAM_TEST_FIXTURE" gpt "$target"
+mode=gpt
+for arg in "$@"; do
+  case "$arg" in --typecode=2:*) mode=gpt-installed ;; esac
+  target="$arg"
+done
+exec python3 "$LIAM_TEST_FIXTURE" "$mode" "$target"
 MOCK
 cat > "$WORK/bin/mformat" <<'MOCK'
 #!/bin/sh
@@ -63,6 +67,30 @@ printf '\000' | dd of=relative.img bs=1 seek=512 conv=notrunc status=none
 if "$ROOT/scripts/check-gpt-image.sh" relative.img >/dev/null 2>&1; then
   echo "Corrupted GPT accepted" >&2; exit 1
 fi
+# Dedicated install layout differs from the live USB; root mount is verified
+# without exposing the whole disk to filesystem code.
+"$ROOT/scripts/install-x86_64-to-disk-image.sh" --yes --installed installed.img >/dev/null
+"$ROOT/scripts/check-gpt-image.sh" --installed installed.img
+if "$ROOT/scripts/check-gpt-image.sh" installed.img >/dev/null 2>&1; then
+  echo "Installed disk incorrectly accepted as live USB" >&2; exit 1
+fi
+# Compare the entire disk before and after the read-only verification.
+cp installed.img before.img
+"$ROOT/scripts/check-gpt-image.sh" --installed installed.img >/dev/null
+cmp -s installed.img before.img
+# Damage the primary LiamFS superblock, not the GPT partition metadata.
+printf '\000' | dd of=installed.img bs=1 seek=$(((133120 + 64) * 512)) conv=notrunc status=none
+if "$ROOT/scripts/check-gpt-image.sh" --installed installed.img >/dev/null 2>&1; then
+  echo "Corrupted LiamFS root accepted" >&2; exit 1
+fi
+# Formatter rejects data anywhere in the isolated root volume.
+truncate -s 16M nonblank-root.img
+printf 'preserve me' | dd of=nonblank-root.img bs=1 seek=1000000 conv=notrunc status=none
+cp nonblank-root.img before-root.img
+if "$ROOT/scripts/check-gpt-image.sh" --format-root nonblank-root.img >/dev/null 2>&1; then
+  echo "Nonblank root reformatted" >&2; exit 1
+fi
+cmp -s nonblank-root.img before-root.img
 # Mid-build image writer failure must leave the previous file unmodified.
 printf '%s\n' '#!/bin/sh' 'exit 1' > "$WORK/bin/mcopy"
 if "$ROOT/scripts/install-x86_64-to-disk-image.sh" --yes existing.img >/dev/null 2>&1; then

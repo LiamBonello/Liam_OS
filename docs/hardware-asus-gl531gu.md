@@ -1,6 +1,6 @@
 # Physical hardware reference: ASUS ROG Strix GL531GU-AL038T
 
-This is the owner's intended first laptop test target, not a hardware certification.
+This is the owner's intended first laptop test target, not a hardware certification. The owner has chosen dedicated installation instead of dual boot. This does not authorize automatically writing to any disk; a specific drive must still be identified and explicitly confirmed at installation time.
 The case label establishes the model, manufacturing date (2019-09) and Intel 9560NGW wireless module. Do not retain or publish the laptop serial number.
 
 ## Expected original configuration
@@ -21,7 +21,7 @@ and [exact SKU specifications](https://tweakers.net/pricewatch/1425496/asus-rog-
 ## Hardware enablement order
 
 1. Validate the latest exact raw USB artifact in CI; verify hashes and use an
-   isolated VM before a live test. Do not overwrite or repartition either
+   isolated VM before a live test. In the first live USB test, do not overwrite or repartition either
    physical disk. Normal Liam OS boots leave storage offline.
 2. Confirm cold boot, firmware GOP, framebuffer geometry and visible shell,
    then keyboard input (internal PS/2 or USB HID), external USB keyboard,

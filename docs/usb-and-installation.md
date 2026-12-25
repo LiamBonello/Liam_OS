@@ -25,7 +25,7 @@ The builder creates the FAT32 filesystem inside a separate 64 MiB file and place
 The build produces:
 - `liam_os_x86_64_usb.img`: raw 96 MiB GPT/FAT UEFI live image by default; UEFI removable-media executable at EFI/BOOT/BOOTX64.EFI.
 - `liam_os_x86_64.iso`: GRUB BIOS/UEFI optical/VM image.
-- `liam_os_x86_64_installed.img`: host-generated UEFI boot-only regular file for VM installation tests.
+- `liam_os_x86_64_installed.img`: host-generated UEFI VM disk with a separate, pre-provisioned 16 MiB experimental LiamFS root partition. The kernel does not mount it on ordinary boots yet.
 - `SHA256SUMS` and the manifest: integrity against accidental corruption, not signed update authenticity.
 
 For a VM test of the exact raw image run `make check-x86_64-usb`. This uses a
@@ -38,10 +38,8 @@ of a primary machine to accommodate an experimental OS.
 
 ## Before installation is enabled
 
-1. Read-only GPT validation and bounded partition reads are implemented and host tested. Both GPT copies, their CRCs, array bounds, overlap and partition GUIDs are checked; the supported subset is GPT 1.0, 512-byte sectors and 128 standard entries. USB and installed-image checks use this validator. AHCI now obtains its capacity from ATA IDENTIFY and NVMe validates namespace geometry; host tests exercise those parsers and block-layer bounds. Safe read-only enumeration and real hardware driver verification remain necessary before the validator can be used on laptop disks. No partition write API is enabled. Reference: [UEFI GPT layout](https://uefi.org/specs/UEFI/2.10/05_GUID_Partition_Table_Format.html).
-2. Installer with explicit disk identity, non-destructive defaults, separate
-   confirmation of any erase, EFI partition handling, LiamFS root partition,
-   verification, power-loss recovery and safe rollback.
+1. Read-only GPT validation and bounded partition reads are implemented and host tested. Both GPT copies, their CRCs, array bounds, overlap and partition GUIDs are checked; the supported subset is GPT 1.0, 512-byte sectors and 128 standard entries. USB and installed-image checks use this validator. AHCI now obtains its capacity from ATA IDENTIFY and NVMe validates namespace geometry; host tests exercise those parsers and block-layer bounds. Safe read-only enumeration and real hardware driver verification remain necessary before the validator can be used on laptop disks. No physical partition write API is enabled. A private regular-file formatter creates a fresh root partition, and the same kernel LiamFS parser validates it read-only through GPT bounds before image publication. Reference: [UEFI GPT layout](https://uefi.org/specs/UEFI/2.10/05_GUID_Partition_Table_Format.html).
+2. The dedicated-install VM image has separate ESP and LiamFS partitions. A real installer still needs explicit disk identity, non-destructive defaults, separate confirmation of any erase, hardware I/O and persistent kernel mount support, scalable crash-safe storage, verification, power-loss recovery and rollback. The current LiamFS v1 is a fixed educational prototype (16 inodes, 512 bytes per file), not a production filesystem.
 3. Secure Boot trust chain, protected kernel/user memory, credentials, application
    permissions, recoverable user faults, driver isolation and entropy.
 4. Real laptop test matrix for cold/warm boot, UEFI, NVMe/SATA, USB keyboard and
