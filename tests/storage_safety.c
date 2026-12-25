@@ -68,7 +68,7 @@ static void initialize_block(void)
     struct x86_64_block_state state;
     u8 sector[X86_64_BLOCK_SECTOR_SIZE];
     x86_64_block_init(&state);
-    assert(x86_64_block_register_device(0U, X86_64_BLOCK_SECTOR_SIZE, 1U,
+    assert(x86_64_block_register_device(0U, X86_64_BLOCK_SECTOR_SIZE, SECTOR_COUNT, 1U,
                                        NULL, read_sector, write_sector) == 1U);
     assert(x86_64_block_read_sector(0U, 0U, sector) == 1U);
 }
@@ -93,10 +93,16 @@ int main(void)
     assert(parse_storage_flag("liam.x86_64.storage=disposable-smoke", 1U) == 0U);
 
     reset_disk();
-    assert(!x86_64_block_register_device(1U, 4096U, 1U, NULL, read_sector, write_sector));
-    assert(!x86_64_block_register_device(0U, 512U, 1U, NULL, read_sector, write_sector));
-    assert(!x86_64_block_register_device(1U, 512U, 1U, NULL, read_sector, NULL));
+    assert(!x86_64_block_register_device(1U, 4096U, SECTOR_COUNT, 1U, NULL, read_sector, write_sector));
+    assert(!x86_64_block_register_device(0U, 512U, SECTOR_COUNT, 1U, NULL, read_sector, write_sector));
+    assert(!x86_64_block_register_device(1U, 512U, SECTOR_COUNT, 1U, NULL, read_sector, NULL));
+    assert(!x86_64_block_register_device(1U, 512U, 0U, 1U, NULL, read_sector, write_sector));
     assert(!x86_64_block_write_sector(0U, 0U, NULL) && writes == 0U);
+    u8 sector[X86_64_BLOCK_SECTOR_SIZE];
+    assert(!x86_64_block_read_sector(0U, SECTOR_COUNT, sector));
+    assert(!x86_64_block_write_sector(0U, SECTOR_COUNT, sector) && writes == 0U);
+    assert(!x86_64_block_read_sector(0U, ~0ULL, sector));
+    assert(!x86_64_block_write_sector(0U, ~0ULL, sector) && writes == 0U);
     x86_64_liamfs_mount_and_smoke(&state, 0U, 0U);
     assert(state.mounted == 0U && writes == 0U);
 

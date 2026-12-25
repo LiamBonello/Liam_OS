@@ -885,6 +885,7 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     if (ahci_state.driver_ready != 0U) {
         (void)x86_64_block_register_device(0U,
                                            X86_64_BLOCK_SECTOR_SIZE,
+                                           ahci_state.sector_count,
                                            ahci_state.write_pattern_ok,
                                            &ahci_block_context,
                                            ahci_block_read_sector,
@@ -897,6 +898,7 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
         nvme_state.block_device_registered =
             x86_64_block_register_device(1U,
                                          X86_64_BLOCK_SECTOR_SIZE,
+                                         nvme_state.namespace_sectors,
                                          1U,
                                          &nvme_block_context,
                                          nvme_block_read_sector,

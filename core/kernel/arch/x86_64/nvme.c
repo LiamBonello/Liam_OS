@@ -2,6 +2,7 @@
 
 #include "memory_layout.h"
 #include "pmm.h"
+#include "storage_geometry.h"
 
 #define X86_64_NVME_REG_CAP 0x0000U
 #define X86_64_NVME_REG_INTMS 0x000CU
@@ -359,10 +360,6 @@ static u32 identify_namespace(struct x86_64_nvme_state *state,
 {
     struct x86_64_nvme_command command;
     const u8 *identify;
-    u8 flbas;
-    u32 format_index;
-    u32 lbaf;
-    u32 lbads;
 
     clear_bytes(&command, sizeof(command));
     clear_bytes((void *)state->identify_page, X86_64_PAGE_SIZE);
@@ -379,26 +376,9 @@ static u32 identify_namespace(struct x86_64_nvme_state *state,
 
     identify = (const u8 *)state->identify_page;
     state->namespace_id = X86_64_NVME_NAMESPACE_ID;
-    state->namespace_sectors =
-        ((u64)identify[0]) |
-        ((u64)identify[1] << 8U) |
-        ((u64)identify[2] << 16U) |
-        ((u64)identify[3] << 24U) |
-        ((u64)identify[4] << 32U) |
-        ((u64)identify[5] << 40U) |
-        ((u64)identify[6] << 48U) |
-        ((u64)identify[7] << 56U);
-    flbas = identify[26];
-    format_index = (u32)(flbas & 0x0FU);
-    lbaf = ((u32)identify[128U + (format_index * 4U)]) |
-           ((u32)identify[129U + (format_index * 4U)] << 8U) |
-           ((u32)identify[130U + (format_index * 4U)] << 16U) |
-           ((u32)identify[131U + (format_index * 4U)] << 24U);
-    lbads = (lbaf >> 16U) & 0xFFU;
-    state->namespace_block_bytes = (lbads < 32U) ? (1U << lbads) : 0U;
-    state->namespace_ready =
-        ((state->namespace_sectors != 0ULL) &&
-         (state->namespace_block_bytes == X86_64_NVME_SECTOR_BYTES)) ? 1U : 0U;
+    state->namespace_sectors = x86_64_nvme_identify_sectors(identify, X86_64_PAGE_SIZE);
+    state->namespace_block_bytes = state->namespace_sectors != 0U ? X86_64_NVME_SECTOR_BYTES : 0U;
+    state->namespace_ready = state->namespace_sectors > X86_64_NVME_WRITE_SMOKE_LBA;
     return state->namespace_ready;
 }
 
@@ -461,6 +441,7 @@ static u32 submit_sector_io(struct x86_64_nvme_state *state,
                             u32 opcode)
 {
     struct x86_64_nvme_command command;
+    if (state->namespace_ready == 0U || lba >= state->namespace_sectors) return 0U;
     clear_bytes(&command, sizeof(command));
 
     command.opcode = (u8)opcode;
@@ -599,6 +580,7 @@ u32 x86_64_nvme_read_sector(struct x86_64_nvme_state *state,
     if ((state == (struct x86_64_nvme_state *)0) ||
         (buffer == (void *)0) ||
         (state->driver_ready == 0U) ||
+        (lba >= state->namespace_sectors) ||
         (active_nvme_state != state) ||
         (active_nvme_storage == (const struct x86_64_storage_hw_state *)0)) {
         return 0U;
@@ -620,6 +602,7 @@ u32 x86_64_nvme_write_sector(struct x86_64_nvme_state *state,
     if ((state == (struct x86_64_nvme_state *)0) ||
         (buffer == (const void *)0) ||
         (state->driver_ready == 0U) ||
+        (lba >= state->namespace_sectors) ||
         (active_nvme_state != state) ||
         (active_nvme_storage == (const struct x86_64_storage_hw_state *)0)) {
         return 0U;

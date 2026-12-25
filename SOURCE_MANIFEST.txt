@@ -86,6 +86,8 @@
 ./core/kernel/arch/x86_64/runtime.c
 ./core/kernel/arch/x86_64/runtime.h
 ./core/kernel/arch/x86_64/start.asm
+./core/kernel/arch/x86_64/storage_geometry.c
+./core/kernel/arch/x86_64/storage_geometry.h
 ./core/kernel/arch/x86_64/storage_hw.c
 ./core/kernel/arch/x86_64/storage_hw.h
 ./core/kernel/arch/x86_64/syscall.h
@@ -219,4 +221,5 @@
 ./tests/gpt_image_check.c
 ./tests/gpt_safety.c
 ./tests/memory_safety.c
+./tests/storage_geometry.c
 ./tests/storage_safety.c

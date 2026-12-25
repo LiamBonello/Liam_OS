@@ -17,6 +17,7 @@ struct x86_64_block_device {
     u32 id;
     u32 registered;
     u32 sector_size;
+    u64 sector_count;
     u32 write_supported;
     void *context;
     x86_64_block_read_sector_fn read_sector;
@@ -50,6 +51,7 @@ struct x86_64_block_state {
 void x86_64_block_init(struct x86_64_block_state *state);
 u32 x86_64_block_register_device(u32 id,
                                  u32 sector_size,
+                                 u64 sector_count,
                                  u32 write_supported,
                                  void *context,
                                  x86_64_block_read_sector_fn read_sector,

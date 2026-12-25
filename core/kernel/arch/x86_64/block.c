@@ -115,6 +115,7 @@ void x86_64_block_init(struct x86_64_block_state *state)
 
 u32 x86_64_block_register_device(u32 id,
                                  u32 sector_size,
+                                 u64 sector_count,
                                  u32 write_supported,
                                  void *context,
                                  x86_64_block_read_sector_fn read_sector,
@@ -123,6 +124,7 @@ u32 x86_64_block_register_device(u32 id,
     if ((block_state.initialized == 0U) ||
         (id >= X86_64_BLOCK_MAX_DEVICES) ||
         (sector_size != X86_64_BLOCK_SECTOR_SIZE) ||
+        (sector_count == 0U) ||
         (find_device(id) != (struct x86_64_block_device *)0) ||
         ((write_supported != 0U) && (write_sector == (x86_64_block_write_sector_fn)0)) ||
         (read_sector == (x86_64_block_read_sector_fn)0)) {
@@ -132,6 +134,7 @@ u32 x86_64_block_register_device(u32 id,
     block_devices[id].id = id;
     block_devices[id].registered = 1U;
     block_devices[id].sector_size = sector_size;
+    block_devices[id].sector_count = sector_count;
     block_devices[id].write_supported = write_supported;
     block_devices[id].context = context;
     block_devices[id].read_sector = read_sector;
@@ -161,6 +164,7 @@ u32 x86_64_block_read_sector(u32 id, u64 lba, void *buffer)
     block_state.read_requests += 1U;
     if ((device == (struct x86_64_block_device *)0) ||
         (buffer == (void *)0) ||
+        (lba >= device->sector_count) ||
         (device->read_sector == (x86_64_block_read_sector_fn)0)) {
         return 0U;
     }
@@ -198,6 +202,7 @@ u32 x86_64_block_write_sector(u32 id, u64 lba, const void *buffer)
     block_state.write_requests += 1U;
     if ((device == (struct x86_64_block_device *)0) ||
         (buffer == (const void *)0) ||
+        (lba >= device->sector_count) ||
         (device->write_supported == 0U) ||
         (device->write_sector == (x86_64_block_write_sector_fn)0)) {
         block_state.write_unsupported += 1U;

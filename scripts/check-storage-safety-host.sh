@@ -13,3 +13,6 @@ ARCH="$ROOT/core/kernel/arch/x86_64"
   "$ARCH/boot_info.c" "$ARCH/block.c" "$ARCH/liamfs.c" \
   -o "$WORK/storage-safety"
 "$WORK/storage-safety"
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -I"$ARCH" \
+  "$ROOT/tests/storage_geometry.c" "$ARCH/storage_geometry.c" -o "$WORK/storage-geometry"
+"$WORK/storage-geometry"
