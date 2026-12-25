@@ -499,6 +499,11 @@ require_marker "init: service pid "
 require_marker "/bin/windowd-service"
 require_marker "created 2 user-created 1 user-exited 0 user-reaped 0"
 require_marker "selfcheck: writable data segment ok"
+require_marker "selfcheck: user timer window ok"
+if grep -F "selfcheck: user timer window failed" "$LOG" >/dev/null; then
+    echo "Userspace timer workload failed" >&2
+    exit 1
+fi
 require_marker "wait: pid "
 require_marker "wait: exit 0"
 require_marker "kernel-sched "
