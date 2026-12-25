@@ -93,6 +93,10 @@ int main(void)
     assert(parse_storage_flag("liam.x86_64.storage=disposable-smoke", 1U) == 0U);
 
     reset_disk();
+    assert(!x86_64_block_register_device(1U, 4096U, 1U, NULL, read_sector, write_sector));
+    assert(!x86_64_block_register_device(0U, 512U, 1U, NULL, read_sector, write_sector));
+    assert(!x86_64_block_register_device(1U, 512U, 1U, NULL, read_sector, NULL));
+    assert(!x86_64_block_write_sector(0U, 0U, NULL) && writes == 0U);
     x86_64_liamfs_mount_and_smoke(&state, 0U, 0U);
     assert(state.mounted == 0U && writes == 0U);
 

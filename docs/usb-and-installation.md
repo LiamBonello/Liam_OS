@@ -14,7 +14,7 @@ No production-certified GitHub release is automatically published.
 On a Linux host with the dependencies listed in the workflow, run:
 
 ```sh
-make check-storage-safety-host check-memory-safety-host check-installer-safety-host
+make check-storage-safety-host check-memory-safety-host check-installer-safety-host check-gpt-safety-host
 make x86_64-release
 cd dist
 sha256sum -c SHA256SUMS
@@ -36,8 +36,7 @@ of a primary machine to accommodate an experimental OS.
 
 ## Before installation is enabled
 
-1. Read-only storage enumeration; GPT validation with CRC and overflow checks;
-   bounded partition-relative block device and independent tests for existing disks.
+1. Read-only GPT validation and bounded partition reads are implemented and host tested. Both GPT copies, their CRCs, array bounds, overlap and partition GUIDs are checked; the supported subset is GPT 1.0, 512-byte sectors and 128 standard entries. USB and installed-image checks use this validator. The physical storage drivers must still report trustworthy capacities and safely enumerate devices before the validator can be used on hardware. No partition write API is enabled. Reference: [UEFI GPT layout](https://uefi.org/specs/UEFI/2.10/05_GUID_Partition_Table_Format.html).
 2. Installer with explicit disk identity, non-destructive defaults, separate
    confirmation of any erase, EFI partition handling, LiamFS root partition,
    verification, power-loss recovery and safe rollback.

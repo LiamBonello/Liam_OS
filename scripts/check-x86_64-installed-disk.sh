@@ -31,6 +31,7 @@ require_marker() {
 }
 
 "$ROOT/scripts/build-x86_64-installed-image.sh" >/dev/null
+"$ROOT/scripts/check-gpt-image.sh" "$IMAGE"
 
 OVMF_CODE="$(find_ovmf_code || true)"
 if [ -z "$OVMF_CODE" ]; then
@@ -47,7 +48,7 @@ timeout 60s qemu-system-x86_64 \
   -monitor none \
   -serial stdio \
   -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
-  -drive if=none,id=liamdisk,file="$IMAGE",format=raw \
+  -drive if=none,id=liamdisk,file="$IMAGE",format=raw,readonly=on \
   -device virtio-blk-pci,drive=liamdisk \
   -boot c >"$LOG" 2>&1
 status=$?
