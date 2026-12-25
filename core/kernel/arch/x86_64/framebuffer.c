@@ -59,7 +59,7 @@ static u32 read_pixel(const struct x86_64_framebuffer_state *state, u32 x, u32 y
 
     volatile u8 *pixel = ((volatile u8 *)state->address) + offset;
     if (state->bytes_per_pixel == 4U) {
-        return *((volatile u32 *)pixel);
+        return ((u32)pixel[0]) | ((u32)pixel[1] << 8U) | ((u32)pixel[2] << 16U) | ((u32)pixel[3] << 24U);
     }
 
     return ((u32)pixel[0]) | (((u32)pixel[1]) << 8U) | (((u32)pixel[2]) << 16U);
@@ -76,7 +76,7 @@ void x86_64_framebuffer_init(struct x86_64_framebuffer_state *state,
         return;
     }
 
-    state->boot_info_ready = boot_info->framebuffer_rgb_format_ok;
+    state->boot_info_ready = boot_info->framebuffer_rgb_format_ok && x86_64_framebuffer_geometry_valid(boot_info);
     state->mapping_ready =
         ((paging_builder->builder_ok != 0U) &&
          (paging_builder->framebuffer_entry_ok != 0U)) ? 1U : 0U;
@@ -96,6 +96,8 @@ void x86_64_framebuffer_init(struct x86_64_framebuffer_state *state,
     state->bpp = (u32)boot_info->framebuffer_bpp;
     state->bytes_per_pixel = state->bpp / 8U;
     state->buffer_bytes = (u64)state->pitch * (u64)state->height;
+    if (state->address == 0ULL || state->buffer_bytes > paging_builder->framebuffer_bytes ||
+        state->address > ~0ULL - state->buffer_bytes) return;
     state->red_shift = boot_info->framebuffer_red_field_position;
     state->red_bits = boot_info->framebuffer_red_mask_size;
     state->green_shift = boot_info->framebuffer_green_field_position;
@@ -127,7 +129,10 @@ u32 x86_64_framebuffer_put_pixel(const struct x86_64_framebuffer_state *state, u
 
     volatile u8 *pixel = ((volatile u8 *)state->address) + offset;
     if (state->bytes_per_pixel == 4U) {
-        *((volatile u32 *)pixel) = color;
+        pixel[0] = (u8)color;
+        pixel[1] = (u8)(color >> 8U);
+        pixel[2] = (u8)(color >> 16U);
+        pixel[3] = (u8)(color >> 24U);
     } else {
         pixel[0] = (u8)(color & 0xFFU);
         pixel[1] = (u8)((color >> 8U) & 0xFFU);

@@ -1,0 +1,42 @@
+name: Liam OS live USB hardware compatibility
+on:
+  pull_request:
+    branches: [Production]
+  push:
+    branches: [Production]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live-usb-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install build and VM dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang lld nasm grub-common grub-pc-bin grub-efi-amd64-bin xorriso qemu-system-x86 ovmf gdisk mtools ripgrep python3 openssl
+      - name: Check host display and live storage safeguards
+        run: make check-display-safety-host check-memory-safety-host check-storage-safety-host check-gpt-safety-host check-installer-safety-host check-update-safety-host
+      - name: Build and verify exact live USB with visible terminal and attached-disk sentinels
+        run: |
+          make x86_64-usb-image
+          make check-x86_64-usb
+          cd dist
+          sha256sum liam_os_x86_64_usb.img > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          printf 'Experimental LIVE USB ONLY; no SSD install or native OTA.\nSource commit: %s\nUnsigned bootloader. Physical hardware not certified.\n' "$GITHUB_SHA" > LIVE-TEST-ONLY.txt
+      - name: Upload live-only hardware test image (not an installer or update)
+        if: github.ref == 'refs/heads/Production' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: liam-os-LIVE-USB-HARDWARE-TEST-x86_64-${{ github.sha }}
+          path: |
+            dist/liam_os_x86_64_usb.img
+            dist/SHA256SUMS
+            dist/LIVE-TEST-ONLY.txt
+          if-no-files-found: error
+          retention-days: 30

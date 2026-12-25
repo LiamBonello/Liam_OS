@@ -20,11 +20,12 @@ static u32 overlaps(u64 start, u64 end, u64 other_start, u64 other_end)
     return other_start < other_end && start < other_end && other_start < end;
 }
 
-static u32 reserved_page(u64 page, const struct x86_64_boot_summary *boot_info)
+static u32 reserved_page(u64 page, const struct x86_64_boot_summary *boot_info, u64 fb_start, u64 fb_end)
 {
     const u64 end = page + X86_64_PAGE_SIZE;
     const u64 boot_start = boot_info->boot_info_addr;
-    if (overlaps(page, end, boot_start, boot_start + boot_info->total_size) ||
+    if (overlaps(page, end, fb_start, fb_end) ||
+        overlaps(page, end, boot_start, boot_start + boot_info->total_size) ||
         overlaps(page, end, X86_64_USER_CODE_BASE,
                  X86_64_USER_CODE_BASE + X86_64_HUGE_PAGE_SIZE)) {
         return 1U;
@@ -68,6 +69,11 @@ void x86_64_pmm_init(const struct x86_64_boot_summary *boot_info,
         reserved_below = X86_64_KERNEL_LOAD_BASE;
     }
     const u64 limit = X86_64_BOOTSTRAP_IDENTITY_MAP_BYTES;
+    u64 fb_start = 0ULL, fb_end = 0ULL;
+    if (boot_info->framebuffer_rgb_format_ok && x86_64_framebuffer_geometry_valid(boot_info)) {
+        fb_start = boot_info->framebuffer_addr;
+        fb_end = fb_start + (u64)boot_info->framebuffer_pitch * boot_info->framebuffer_height;
+    }
     for (u32 i = 0U; i < boot_info->memory_region_count && i < X86_64_MEMORY_REGION_MAX; ++i) {
         const struct x86_64_memory_region *region = &boot_info->memory_regions[i];
         if (region->type != X86_64_MEMORY_REGION_AVAILABLE) {
@@ -92,7 +98,7 @@ void x86_64_pmm_init(const struct x86_64_boot_summary *boot_info,
             u64 index = page / X86_64_PAGE_SIZE;
             u64 word = index / 64ULL;
             u64 bit = bit_for(index);
-            if ((eligible[word] & bit) || reserved_page(page, boot_info)) {
+            if ((eligible[word] & bit) || reserved_page(page, boot_info, fb_start, fb_end)) {
                 continue;
             }
             eligible[word] |= bit;

@@ -32,11 +32,13 @@ multiboot2_header_start:
     dd MULTIBOOT2_HEADER_LENGTH
     dd MULTIBOOT2_CHECKSUM
 
+    ; Optional framebuffer preference: let the firmware/GRUB select a
+    ; supported resolution, rather than assuming a desktop VESA mode.
     dw 5
-    dw 0
+    dw 1
     dd 20
-    dd 1024
-    dd 768
+    dd 0
+    dd 0
     dd 32
 
 align 8

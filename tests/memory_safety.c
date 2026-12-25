@@ -73,10 +73,34 @@ static void test_pmm(void)
     assert(!x86_64_pmm_alloc_page());
 }
 
+static void test_framebuffer_reservation(void)
+{
+    struct x86_64_boot_summary info = {0};
+    struct x86_64_memory_layout layout = {.kernel_end = 0x200000ULL};
+    info.memory_region_count = 1U;
+    info.memory_regions[0] = (struct x86_64_memory_region){0x200000, 0x4000, 1};
+    info.framebuffer_rgb_format_ok = 1;
+    info.framebuffer_type = X86_64_FRAMEBUFFER_TYPE_RGB;
+    info.framebuffer_addr = 0x200800;
+    info.framebuffer_width = 32; info.framebuffer_height = 32;
+    info.framebuffer_bpp = 32; info.framebuffer_pitch = 128;
+    info.framebuffer_red_field_position = 16; info.framebuffer_red_mask_size = 8;
+    info.framebuffer_green_field_position = 8; info.framebuffer_green_mask_size = 8;
+    info.framebuffer_blue_mask_size = 8;
+    x86_64_pmm_init(&info, &layout);
+    assert(x86_64_pmm_get_state()->tracked_pages == 2);
+    assert(!x86_64_pmm_free_page(0x200000));
+    assert(!x86_64_pmm_free_page(0x201000));
+    assert(x86_64_pmm_alloc_page() == 0x203000);
+    assert(x86_64_pmm_alloc_page() == 0x202000);
+    assert(!x86_64_pmm_alloc_page());
+}
+
 int main(void)
 {
     test_user_access();
     test_pmm();
+    test_framebuffer_reservation();
     puts("Memory safety host regression passed");
     return 0;
 }

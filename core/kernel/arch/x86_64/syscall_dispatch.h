@@ -5,6 +5,7 @@
 #include "console.h"
 #include "device_services.h"
 #include "desktop_services.h"
+#include "fb_terminal.h"
 #include "idt.h"
 #include "process.h"
 #include "storage_hw.h"
@@ -154,6 +155,7 @@ static inline void x86_64_syscall_write_serial(const char *buffer, u64 size)
         limit = X86_64_SYSCALL_WRITE_MAX_BYTES;
     }
 
+    x86_64_fb_terminal_write(buffer, limit);
     for (u64 i = 0ULL; i < limit; ++i) {
         char message[2];
         message[0] = buffer[i];

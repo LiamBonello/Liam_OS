@@ -473,7 +473,8 @@ void x86_64_paging_builder_init(struct x86_64_paging_builder_state *state,
 
     state->framebuffer_requested =
         (boot_info != (const struct x86_64_boot_summary *)0 &&
-         boot_info->framebuffer_rgb_format_ok != 0U) ? 1U : 0U;
+         boot_info->framebuffer_rgb_format_ok != 0U &&
+         x86_64_framebuffer_geometry_valid(boot_info) != 0U) ? 1U : 0U;
     state->framebuffer_virtual_base = X86_64_FRAMEBUFFER_VIRTUAL_BASE;
 
     u32 framebuffer_pml4_index = pml4_index_for(X86_64_FRAMEBUFFER_VIRTUAL_BASE);
@@ -498,7 +499,7 @@ void x86_64_paging_builder_init(struct x86_64_paging_builder_state *state,
             for (u32 i = 0; i < framebuffer_huge_pages; ++i) {
                 builder_framebuffer_pd[framebuffer_pd_index + i] =
                     (state->framebuffer_physical_base + ((u64)i * X86_64_HUGE_PAGE_SIZE)) |
-                    X86_64_HUGE_PAGE_FLAGS;
+                    X86_64_HUGE_PAGE_FLAGS | X86_64_PAGE_NO_EXECUTE;
             }
         }
     }

@@ -210,15 +210,7 @@ static void parse_framebuffer_tag(const struct multiboot2_framebuffer_tag *tag,
         summary->framebuffer_green_mask_size = color_info[3];
         summary->framebuffer_blue_field_position = color_info[4];
         summary->framebuffer_blue_mask_size = color_info[5];
-        summary->framebuffer_rgb_format_ok =
-            ((summary->framebuffer_addr != 0ULL) &&
-             (summary->framebuffer_width != 0U) &&
-             (summary->framebuffer_height != 0U) &&
-             (summary->framebuffer_pitch != 0U) &&
-             (summary->framebuffer_bpp >= 24U) &&
-             (summary->framebuffer_red_mask_size != 0U) &&
-             (summary->framebuffer_green_mask_size != 0U) &&
-             (summary->framebuffer_blue_mask_size != 0U)) ? 1U : 0U;
+        summary->framebuffer_rgb_format_ok = x86_64_framebuffer_geometry_valid(summary);
     }
 }
 

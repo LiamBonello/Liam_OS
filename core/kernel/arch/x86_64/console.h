@@ -3,7 +3,7 @@
 
 #include "types.h"
 
-void x86_64_console_init(void);
+void x86_64_console_init(u32 legacy_text);
 void x86_64_console_write_at(const char *message, usize row, usize column);
 void x86_64_console_write_u32(usize row, usize column, const char *label, u32 value);
 void x86_64_console_write_hex32(usize row, usize column, const char *label, u32 value);

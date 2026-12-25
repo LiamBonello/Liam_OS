@@ -61,3 +61,22 @@ and power, CPU scheduling behavior, framebuffer latency and eventually GPU
 frame latency. The current kernel only allocates within the first GiB and has
 no supported accelerated NVIDIA graphics or Wi-Fi driver. Do not run sustained
 gaming loads before thermal/power behavior is validated.
+
+## First physical USB boot feedback (25 December 2026)
+
+The unsigned experimental image reached the laptop firmware, which correctly rejected
+its unsigned UEFI loader with Secure Boot enabled. With Secure Boot temporarily disabled
+on the dedicated test laptop, the next observable error was GRUB's `no suitable video
+mode found`. This does not establish a successful kernel boot. The old USB hard-coded a
+1024x768 framebuffer preference and did not explicitly preload GOP video modules.
+The new build requests any firmware-supported resolution, includes EFI GOP and all_video,
+provides a compatibility display menu, and renders interactive stdout on a bounded
+framebuffer terminal rather than requiring a serial port. No GPU acceleration is claimed.
+The old image must be replaced only after the new live-only CI succeeds. Re-enable Secure
+Boot after testing. No other BIOS changes or key resets are needed.
+
+A separate live-only GitHub workflow verifies the exact USB image, visible framebuffer
+terminal and byte-identical writable attached SATA/NVMe sentinel images before uploading
+it. It does NOT certify persistent installation or update support. The installed-boot
+whole-disk integrity gate remains strict; previous traces showed writes to the EFI
+partition before native kernel readiness, requiring separate investigation.

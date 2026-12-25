@@ -6,6 +6,7 @@
 #include "cpuid.h"
 #include "desktop_services.h"
 #include "framebuffer.h"
+#include "fb_terminal.h"
 #include "gdt.h"
 #include "heap.h"
 #include "higher_half_probe.h"
@@ -846,10 +847,11 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     struct x86_64_tss_state tss_state;
     struct x86_64_user_mode_state user_mode_state;
 
-    x86_64_console_init();
     x86_64_serial_init();
-
     x86_64_boot_context_init(boot_magic, boot_info, &context);
+    x86_64_console_init(context.boot_info.framebuffer_found &&
+                        context.boot_info.framebuffer_type == X86_64_FRAMEBUFFER_TYPE_EGA_TEXT &&
+                        context.boot_info.framebuffer_addr == 0xB8000ULL);
     x86_64_serial_write_line("boot-pipeline: GRUB ready");
     x86_64_serial_write_line("boot-pipeline: Kernel ready");
     x86_64_cpuid_state_init(&cpuid_state);
@@ -969,6 +971,10 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     report_nvme_state(&nvme_state);
     report_block_state(&block_state);
     report_liamfs_state(&liamfs_state);
+    /* Leave disposable graphical smoke tests unchanged; visible consoles
+       are needed for actual interactive USB and installed read-only boots. */
+    u32 terminal_ready = !disposable_smoke && x86_64_fb_terminal_init(&framebuffer_state);
+    x86_64_serial_write_u32("Framebuffer terminal ready: ", terminal_ready);
     x86_64_user_mode_start_init(&user_mode_state, &paging_builder, 1U);
 
     x86_64_console_write_at("Liam_OS x86_64 kernel diagnostics", 0, 0);

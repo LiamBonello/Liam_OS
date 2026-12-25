@@ -143,10 +143,20 @@ if [ "$INSTALLED" -eq 1 ]; then
 fi
 
 cat > "$WORK/grub.cfg" <<GRUBCFG
-set timeout=0
+set timeout=5
 set default=0
+insmod efi_gop
+insmod all_video
+set gfxpayload=auto
 
 menuentry "Liam_OS x86_64 (experimental)" {
+    search --file --no-floppy --set=root /liam_os/kernel.elf
+    multiboot2 /liam_os/kernel.elf liam.x86_64.shell=interactive $BOOT_ROOT_ARG
+    boot
+}
+
+menuentry "Liam_OS x86_64 (compatibility display)" {
+    set gfxpayload=800x600x32,1024x768x32,auto
     search --file --no-floppy --set=root /liam_os/kernel.elf
     multiboot2 /liam_os/kernel.elf liam.x86_64.shell=interactive $BOOT_ROOT_ARG
     boot
@@ -155,7 +165,7 @@ GRUBCFG
 
 grub-mkstandalone \
   -O x86_64-efi \
-  --modules="part_gpt fat search search_fs_file multiboot2 normal" \
+  --modules="part_gpt fat search search_fs_file multiboot2 normal efi_gop all_video videoinfo" \
   -o "$WORK/BOOTX64.EFI" \
   "boot/grub/grub.cfg=$WORK/grub.cfg"
 
