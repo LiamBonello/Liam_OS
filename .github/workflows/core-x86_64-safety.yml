@@ -18,7 +18,9 @@ jobs:
       - name: Install build and VM dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang lld nasm grub-common grub-pc-bin grub-efi-amd64-bin xorriso qemu-system-x86 ovmf gdisk mtools ripgrep
+          sudo apt-get install -y build-essential clang lld nasm grub-common grub-pc-bin grub-efi-amd64-bin xorriso qemu-system-x86 ovmf gdisk mtools ripgrep python3 openssl
+      - name: Run signed update safety tests independently of VM boots
+        run: make check-update-safety-host
       - name: Validate raw USB image layout with real tooling
         run: make x86_64-usb-image
       - name: Build and verify experimental live USB artifacts
@@ -26,6 +28,20 @@ jobs:
           make x86_64-release
           cd dist
           sha256sum -c SHA256SUMS
+      - name: Package exact boot-tested kernel and exercise signed update lab
+        run: |
+          make x86_64-update-candidate
+          make check-x86_64-update-candidate
+      - name: Upload unsigned experimental update candidate
+        if: github.ref == 'refs/heads/Production' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: liam-os-UNSIGNED-update-candidate-x86_64-${{ github.sha }}
+          path: |
+            dist/update-candidate/kernel.elf
+            dist/update-candidate/candidate.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Upload tested live image (not production-certified)
         if: github.ref == 'refs/heads/Production' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

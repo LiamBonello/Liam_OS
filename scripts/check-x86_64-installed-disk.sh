@@ -47,8 +47,15 @@ fi
 printf 'Running x86_64 installed-disk QEMU smoke test with %s...\n' "$OVMF_CODE"
 printf 'Installed-disk log: %s\n' "$LOG"
 
+# Keep the writable disposable backend: a read-only QEMU backend alone would
+# hide unexpected writes. Where available, record NVMe write commands to help
+# distinguish an ESP/firmware write from a native root-volume write.
+set --
+if qemu-system-x86_64 -trace help 2>/dev/null | grep -Fx pci_nvme_write >/dev/null; then
+  set -- -trace enable=pci_nvme_write
+fi
 set +e
-timeout 60s qemu-system-x86_64 \
+timeout 60s qemu-system-x86_64 "$@" \
   -display none \
   -monitor none \
   -serial stdio \
@@ -70,7 +77,14 @@ require_marker "Liam_OS x86_64 shell online"
 require_marker "Installed root read-only ready: 1"
 require_marker "Installed root block writes: 0"
 require_marker "LiamFS read only: 1"
-cmp -s "$IMAGE" "$VM_IMAGE" || { echo "FAIL: NVMe installed boot modified disk"; exit 1; }
+if ! cmp -s "$IMAGE" "$VM_IMAGE"; then
+  echo "FAIL: NVMe installed boot modified disk (whole disk invariant retained)"
+  echo "First changed byte positions (1-based), old/new octal bytes:"
+  cmp -l "$IMAGE" "$VM_IMAGE" | head -20 || true
+  echo "NVMe write trace and storage diagnostic summary:"
+  grep -Ei 'pci_nvme_write|Installed root|NVMe write|LiamFS read only|Disposable storage smoke' "$LOG" || true
+  exit 1
+fi
 
 printf '%s\n' "x86_64 installed-disk NVMe read-only mount and disk integrity passed"
 printf 'x86_64 installed-disk log: %s\n' "$LOG"

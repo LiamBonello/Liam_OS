@@ -98,8 +98,8 @@ else
 fi
 # Inspecting test source for marker strings is not evidence that a guest booted.
 # Run real checks. These establish a development baseline, not a production certification.
-if make check-storage-safety-host check-memory-safety-host check-installer-safety-host check-gpt-safety-host; then
-  pass "host storage, GPT, memory and installer safety regressions passed"
+if make check-storage-safety-host check-memory-safety-host check-installer-safety-host check-gpt-safety-host check-update-safety-host; then
+  pass "host storage, GPT, memory, installer and update safety regressions passed"
 else
   fail "host safety regressions"
 fi
@@ -117,6 +117,7 @@ fi
 
 # Intentional release blocker: no partition-aware writable installed system exists yet.
 fail "production storage is not implemented; normal boots intentionally keep storage offline"
+fail "native OTA update, production trust chain, bootloader trial/recovery and transport are not implemented"
 
 if [ "$FAILURES" -ne 0 ]; then
   printf '\nProduction readiness failed with %u blocker(s).\n' "$FAILURES"

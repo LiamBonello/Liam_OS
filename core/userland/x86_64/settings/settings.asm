@@ -77,6 +77,12 @@ _start:
 .ready:
     mov eax, LIAM_SYSCALL_WRITE
     mov edi, LIAM_STDOUT
+    lea rsi, [rel update_text]
+    mov edx, update_text_len
+    syscall
+
+    mov eax, LIAM_SYSCALL_WRITE
+    mov edi, LIAM_STDOUT
     lea rsi, [rel ready_text]
     mov edx, ready_text_len
     syscall
@@ -89,6 +95,9 @@ section .rodata
 title_text:
     db "Liam_OS Settings", 10
 title_text_len equ $ - title_text
+update_text:
+    db "System updates: unavailable (experimental boot)", 10
+update_text_len equ $ - update_text
 ready_text:
     db "settings: ready", 10
 ready_text_len equ $ - ready_text

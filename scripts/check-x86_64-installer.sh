@@ -74,7 +74,12 @@ require_marker "Liam_OS x86_64 shell online"
 require_marker "Installed root read-only ready: 1"
 require_marker "Installed root block writes: 0"
 require_marker "LiamFS read only: 1"
-cmp -s "$IMAGE" "$WORK/before.img" || { echo "FAIL: AHCI installed boot modified disk"; exit 1; }
+if ! cmp -s "$WORK/before.img" "$IMAGE"; then
+  echo "FAIL: AHCI installed boot modified disk (whole disk invariant retained)"
+  cmp -l "$WORK/before.img" "$IMAGE" | head -20 || true
+  grep -Ei 'Installed root|AHCI write|LiamFS read only|Disposable storage smoke' "$LOG" || true
+  exit 1
+fi
 
 printf '%s\n' "x86_64 installer AHCI read-only mount and disk integrity passed"
 printf 'x86_64 installer log: %s\n' "$LOG"

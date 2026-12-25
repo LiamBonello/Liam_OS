@@ -1,0 +1,109 @@
+# Liam OS system updates — experimental implementation
+
+**Status: host-only reference implementation, not native OTA or production release software.**
+The aim is one USB install followed by verified updates from Settings, preserving user
+files. Neither installed mode nor the updater is ready to write a physical disk.
+Keep the native kernel; Python and OpenSSL are build/test-host dependencies only.
+
+## Build and release pipeline
+
+`Production` remains the only source branch used for release development. A push
+runs `make check-update-safety-host` and all existing boot and disk integrity gates.
+Once those pass, `make x86_64-update-candidate` extracts `kernel.elf` from the exact
+validated live and installed EFI partitions and compares both against the built
+kernel. The candidate contains a bounded payload plus canonical `candidate.json`
+with product, architecture, experimental channel, schema, source commit, length
+and SHA-256. The subsequent CI step rehearses signing, staging, rollback and health
+confirmation on disposable host files using that exact payload and a temporary
+**test-only** key. Only the unsigned candidate is uploaded. An ordinary commit is
+not a released update; do not install or sign candidates from failing runs.
+
+Signing is a distinct release-authority action; do not place a private signing key
+in GitHub secrets for this push workflow or in the repository. No production trust
+root has been selected. A future stable channel must use a separate production
+security policy, reviewed immutable release, offline root trust, scoped signing
+keys, versioned metadata, rotation and revocation. Signed release metadata with
+expiration, delegated trust and freshness protection should follow established
+practices such as [The Update Framework](https://theupdateframework.io/docs/security/).
+The single-key lab protocol is not a TUF implementation.
+
+## What the host lab implements
+
+- Exact-byte Ed25519 verification using OpenSSL's implementation; a separately
+  provisioned trusted Ed25519 DER public key, not one supplied in a bundle.
+- Strict canonical JSON, no duplicate, unexpected or missing fields, fixed product,
+  architecture/channel, payload size limit (32 MiB), SHA-256, monotonic signed release
+  sequence, 30-day maximum validity and expiry checks using host time.
+- Fixed filenames and regular files only; streaming hashes and copies in 64 KiB
+  chunks; no executing downloaded scripts, extracting archives, partition writes or
+  device access. A private lab directory with a trusted parent is required. Do not
+  run as root. No network downloads are performed.
+- A/B model: active slot stays unchanged, stage only the inactive slot; verify the
+  actual written bytes, fsync and atomically replace state after payload durability.
+  A persisted high-water sequence prohibits replay, including failed trial releases.
+  A state lock prevents concurrent lab operations. A failed operation before state
+  commit leaves the old active slot selected (an orphan inactive payload is harmless).
+- Boot selection consumes one trial attempt before returning the candidate. Next
+  selection rolls back to the last confirmed slot if no matching simulated health
+  confirmation was committed. A damaged candidate is rejected; a damaged active
+  slot fails closed. There is no real watchdog, bootloader or recovery partition yet.
+- User data is outside system slots. The tests verify a separate user-data fixture
+  and active payload remain unchanged on rejected and interrupted operations.
+
+## Developer rehearsal (Linux host, no sudo, no actual device)
+
+```sh
+make check-update-safety-host
+# After full boot and disk checks on a real Git checkout:
+make x86_64-release
+make x86_64-update-candidate
+make check-x86_64-update-candidate
+```
+
+The candidate output directory must be new (intentionally prevents stale signatures
+or accidental replacement); use a fresh build directory or remove only your known
+old generated `dist/update-candidate` directory before regenerating. `make clean`
+removes generated `dist/` output. The host runner uses Python 3 and OpenSSL 3.
+
+To inspect the host CLI: `python3 scripts/liam-update-lab.py --help`. Its commands
+`candidate`, `sign`, `init`, `stage`, `boot-select`, `confirm`, `status` accept only
+host files/directories. `sign` requires a separately controlled Ed25519 PEM key with
+private permissions; `init` pins an Ed25519 DER public key and takes a trusted initial
+kernel/version. `confirm` is a simulation, never evidence that a guest has booted.
+Run `make check-x86_64-update-candidate` for the whole rehearsal with temporary keys;
+no private key or signed test release is distributed. Real key generation and
+secure provisioning require the owner to establish a separate release authority.
+
+## Native integration gates (mandatory before a combined physical test)
+
+1. Install onto an explicitly selected and confirmed SSD, create durable system
+   slots A/B and a separate writable user-data volume; GPT layout, volume identity,
+   power-loss safe writes and actual NVMe/AHCI tests. Current experimental LiamFS
+   is not adequate for this. Never overwrite the active slot or user partition.
+2. A verified bootloader/recovery environment with a pinned trust root, protected
+   monotonic metadata for rollback protection, two-slot selection, watchdog/boot
+   attempts, actual kernel identity and authenticated health confirmation. Verified
+   boot must validate the signed manifest and payload, not just mutable state hashes.
+   Rollback is a controlled recovery to the last confirmed slot, not permission to
+   install an older downloaded release. A local privileged attacker can corrupt lab
+   state; there is no TPM or Secure Boot trust chain in the prototype.
+3. Native network drivers, IP/TCP/DNS, reliable HTTPS with certificate validation,
+   trustworthy clock and entropy, bounded/resumable downloads, metered-network and
+   bandwidth/power policy. No runtime should poll aggressively or download while
+   gaming unless explicitly permitted. Offline/replayed metadata cannot be treated
+   as proof that no update is available. The lab tests validity at staging; production
+   freshness must also address freeze, compromised keys and fast-forward attacks.
+4. Settings integration backed by an authorized update service, version/status,
+   check/download/pause/install/reboot, history and recovery. No UI claiming updates
+   are ready until the service is operational. Kernel-only payloads are currently
+   sufficient for rehearsing the embedded userland; future independent packages and
+   bootloader/root filesystem upgrades need their own version/compatibility policy.
+5. VM lifecycle tests: install v1, save a user file, deliver authentic v2, reject
+   altered v2, cut power at every transaction stage, boot trial v2, roll back on failed
+   health, then install and confirm v3, reboot without USB and verify the user file.
+   Repeat on real dedicated hardware with verified recovery. Only then enable OTA
+   or call the combined laptop test installation-ready.
+
+For efficient operation, plan to retain only two bounded system slots, stream the
+payload, and leave the update service idle except for scheduled or user-requested
+checks. Delta packages are a future optimization; the lab sends the full kernel.

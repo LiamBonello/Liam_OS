@@ -202,9 +202,11 @@
 ./core/userland/x86_64/windowd/windowd.asm
 ./docs/architecture-and-readiness-audit.md
 ./docs/hardware-asus-gl531gu.md
+./docs/system-updates.md
 ./docs/usb-and-installation.md
 ./scripts/build-x86_64-installed-image.sh
 ./scripts/build-x86_64-release.sh
+./scripts/build-x86_64-update-candidate.sh
 ./scripts/check-core.sh
 ./scripts/check-gpt-image.sh
 ./scripts/check-gpt-safety-host.sh
@@ -216,9 +218,11 @@
 ./scripts/check-x86_64-installed-disk.sh
 ./scripts/check-x86_64-installer.sh
 ./scripts/check-x86_64-uefi.sh
+./scripts/check-x86_64-update-candidate.sh
 ./scripts/check-x86_64-usb.sh
 ./scripts/check-x86_64.sh
 ./scripts/install-x86_64-to-disk-image.sh
+./scripts/liam-update-lab.py
 ./scripts/package-source.sh
 ./scripts/print-x86_64-hardware-profile.sh
 ./tests/gpt_image_check.c
@@ -227,3 +231,4 @@
 ./tests/memory_safety.c
 ./tests/storage_geometry.c
 ./tests/storage_safety.c
+./tests/update_lab.py

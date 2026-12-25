@@ -192,7 +192,7 @@ static void disable_controller(struct x86_64_nvme_state *state,
 static void program_admin_queues(struct x86_64_nvme_state *state,
                                  const struct x86_64_storage_hw_state *storage)
 {
-    if (state->queues_allocated == 0U) {
+    if (state->queues_allocated == 0U || state->controller_disabled == 0U) {
         return;
     }
 
@@ -533,11 +533,13 @@ void x86_64_nvme_probe(struct x86_64_nvme_state *state,
     active_nvme_state = state;
     active_nvme_storage = storage;
 
-    if (allocate_nvme_pages(state) == 0U) {
+    /* Firmware may leave the controller running. Quiesce its DMA before
+       allocating/clearing new queues, and never write queue registers if the
+       disable handshake failed. This is especially important on self-boot. */
+    disable_controller(state, storage);
+    if (state->controller_disabled == 0U || allocate_nvme_pages(state) == 0U) {
         return;
     }
-
-    disable_controller(state, storage);
     program_admin_queues(state, storage);
     enable_controller(state, storage);
     if (state->admin_queue_ready == 0U) {

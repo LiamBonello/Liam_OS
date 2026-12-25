@@ -52,12 +52,16 @@ of a primary machine to accommodate an experimental OS.
 
 The installed-disk VM test exercises NVMe, and the installer VM test exercises AHCI. Both boot the exact generated image, require the root-read-only success marker and zero guest block write requests, and compare the disk bytes before/after. An unsuccessful root mount falls back to the shell without formatting anything. On a real device this remains experimental.
 
-## Future Settings update system
+## Settings update system: experimental host implementation
 
-After safe installation and persistence exist, design a signed, versioned
-manifest from immutable release tags on Production. Use pinned update trust,
-anti-rollback metadata, resumable downloads, integrity checks before staging,
-A/B system slots or transactional snapshots, health-confirmed reboot, and
-automatic rollback. Provide Settings UI with check, download, install, reboot,
-pause and change history. The current checksum file alone is not a secure
-update mechanism. Keep release tags, not competing long-lived branches.
+See [the update system design and test instructions](system-updates.md). Production CI
+runs signed update safety tests and, only after the actual boot and disk-integrity
+gates succeed, produces a separate **unsigned** kernel update candidate. No signing
+key is configured and the native Settings application reports updates unavailable.
+The host lab simulates an inactive-slot transaction; it never installs to a real disk.
+
+The first physical installation must reserve update slots and preserve user data
+from the outset. Native write safety, protected boot state, actual boot-health
+confirmation, network transport, and release signing are still blockers. Do not
+flash the installed VM image to a physical disk or replace the live USB with an
+update bundle. The already tested live USB remains a separate safe boot path.

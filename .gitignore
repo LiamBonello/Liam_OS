@@ -16,3 +16,9 @@ Thumbs.db
 # Local environment
 .env
 .env.*
+
+# Host update lab fixtures and signing keys must not be committed
+__pycache__/
+*.pem
+*.key
+*.der
