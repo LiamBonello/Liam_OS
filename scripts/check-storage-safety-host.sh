@@ -10,7 +10,7 @@ ARCH="$ROOT/core/kernel/arch/x86_64"
 # Non-PIE keeps the synthetic Multiboot2 info buffer below 4 GiB, like the boot ABI.
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fno-pie -no-pie \
   -I"$ARCH" "$ROOT/tests/storage_safety.c" \
-  "$ARCH/boot_info.c" "$ARCH/block.c" "$ARCH/liamfs.c" \
+  "$ARCH/boot_info.c" "$ARCH/block.c" "$ARCH/liamfs.c" "$ARCH/gpt.c" \
   -o "$WORK/storage-safety"
 "$WORK/storage-safety"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -I"$ARCH" \

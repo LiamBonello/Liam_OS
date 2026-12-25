@@ -156,6 +156,15 @@ u32 x86_64_block_register_device(u32 id,
     return 1U;
 }
 
+u32 x86_64_block_device_geometry(u32 id, u64 *sector_count, u32 *write_supported)
+{
+    struct x86_64_block_device *device = find_device(id);
+    if (!device || !sector_count || !write_supported) return 0U;
+    *sector_count = device->sector_count;
+    *write_supported = device->write_supported;
+    return 1U;
+}
+
 u32 x86_64_block_read_sector(u32 id, u64 lba, void *buffer)
 {
     struct x86_64_block_device *device = find_device(id);

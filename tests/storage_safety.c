@@ -23,7 +23,7 @@ static void put32(u32 offset, u32 value)
     memcpy(boot_buffer.bytes + offset, &value, sizeof(value));
 }
 
-static u32 parse_storage_flag(const char *line, u32 malformed)
+static struct x86_64_boot_summary parse_boot_flags(const char *line, u32 malformed)
 {
     struct x86_64_boot_summary summary;
     u32 tag_size = 8U + (u32)strlen(line) + 1U;
@@ -39,7 +39,12 @@ static u32 parse_storage_flag(const char *line, u32 malformed)
     put32(end, malformed ? 42U : 0U);
     put32(end + 4U, malformed ? 4U : 8U);
     x86_64_boot_info_parse(BOOT_MAGIC, (u32)(uintptr_t)boot_buffer.bytes, &summary);
-    return summary.storage_smoke_requested;
+    return summary;
+}
+
+static u32 parse_storage_flag(const char *line, u32 malformed)
+{
+    return parse_boot_flags(line, malformed).storage_smoke_requested;
 }
 
 static u32 read_sector(void *context, u64 lba, void *buffer)
@@ -91,6 +96,21 @@ int main(void)
     assert(parse_storage_flag("not-liam.x86_64.storage=disposable-smoke", 0U) == 0U);
     assert(parse_storage_flag("liam.x86_64.storage=disposable-smoke-no", 0U) == 0U);
     assert(parse_storage_flag("liam.x86_64.storage=disposable-smoke", 1U) == 0U);
+
+    const char root[] = "liam.x86_64.root=47b9a67c-7c5c-4c41-98a9-1cbc64797682";
+    struct x86_64_boot_summary flags = parse_boot_flags(root, 0U);
+    assert(flags.installed_root_requested && !flags.storage_smoke_requested);
+    assert(flags.installed_root_guid[0] == 0x7cU && flags.installed_root_guid[3] == 0x47U);
+    flags = parse_boot_flags("liam.x86_64.root=00000000-0000-0000-0000-000000000000", 0U);
+    assert(!flags.installed_root_requested);
+    flags = parse_boot_flags("liam.x86_64.root=47b9a67c-7c5c-4c41-98a9-1cbc64797682X", 0U);
+    assert(!flags.installed_root_requested);
+    flags = parse_boot_flags(root, 1U);
+    assert(!flags.installed_root_requested);
+    flags = parse_boot_flags("liam.x86_64.root=47b9a67c-7c5c-4c41-98a9-1cbc64797682 liam.x86_64.storage=disposable-smoke", 0U);
+    assert(!flags.installed_root_requested && !flags.storage_smoke_requested);
+    flags = parse_boot_flags("liam.x86_64.storage=disposable-smoke liam.x86_64.storage=disposable-smoke", 0U);
+    assert(!flags.storage_smoke_requested);
 
     reset_disk();
     assert(!x86_64_block_register_device(1U, 4096U, SECTOR_COUNT, 1U, NULL, read_sector, write_sector));

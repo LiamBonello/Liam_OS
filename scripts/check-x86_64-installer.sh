@@ -2,9 +2,9 @@
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${TMPDIR:-/tmp}/liam_os_installer_check.$$"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/liam-installer-check.XXXXXXXX")"
 IMAGE="$WORK/liam_os_installed_from_blank.img"
-LOG="${TMPDIR:-/tmp}/liam_os_x86_64_installer.log"
+LOG="$WORK/serial.log"
 
 find_ovmf_code() {
   for path in \
@@ -39,6 +39,7 @@ trap cleanup EXIT INT TERM
 
 mkdir -p "$WORK"
 "$ROOT/scripts/install-x86_64-to-disk-image.sh" --yes --installed "$IMAGE" >/dev/null
+cp "$IMAGE" "$WORK/before.img"
 
 OVMF_CODE="$(find_ovmf_code || true)"
 if [ -z "$OVMF_CODE" ]; then
@@ -56,7 +57,8 @@ timeout 60s qemu-system-x86_64 \
   -serial stdio \
   -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
   -drive if=none,id=liamdisk,file="$IMAGE",format=raw \
-  -device virtio-blk-pci,drive=liamdisk \
+  -device ich9-ahci,id=ahci \
+  -device ide-hd,drive=liamdisk,bus=ahci.0,bootindex=1 \
   -boot c >"$LOG" 2>&1
 status=$?
 set -e
@@ -69,6 +71,10 @@ fi
 require_marker "boot-pipeline: GRUB ready"
 require_marker "boot-pipeline: Kernel ready"
 require_marker "Liam_OS x86_64 shell online"
+require_marker "Installed root read-only ready: 1"
+require_marker "Installed root block writes: 0"
+require_marker "LiamFS read only: 1"
+cmp -s "$IMAGE" "$WORK/before.img" || { echo "FAIL: AHCI installed boot modified disk"; exit 1; }
 
-printf '%s\n' "x86_64 installer smoke test passed"
+printf '%s\n' "x86_64 installer AHCI read-only mount and disk integrity passed"
 printf 'x86_64 installer log: %s\n' "$LOG"

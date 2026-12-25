@@ -6,6 +6,7 @@
 
 struct x86_64_nvme_state {
     u32 initialized;
+    u32 diagnostic_writes_allowed;
     u32 controller_found;
     u32 mmio_mapped;
     u32 registers_ready;
@@ -51,7 +52,7 @@ struct x86_64_nvme_state {
 
 void x86_64_nvme_probe(struct x86_64_nvme_state *state,
                        const struct x86_64_storage_hw_state *storage,
-                       u32 disposable_smoke);
+                       u32 storage_mode);
 void x86_64_nvme_publish_state(const struct x86_64_nvme_state *state);
 const struct x86_64_nvme_state *x86_64_nvme_get_state(void);
 u32 x86_64_nvme_read_sector(struct x86_64_nvme_state *state,

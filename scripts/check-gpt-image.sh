@@ -6,5 +6,5 @@ trap 'rm -rf "$WORK"' EXIT
 trap 'exit 1' INT TERM
 ARCH="$ROOT/core/kernel/arch/x86_64"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -I"$ARCH" \
-  "$ROOT/tests/gpt_image_check.c" "$ARCH/gpt.c" "$ARCH/block.c" "$ARCH/liamfs.c" -o "$WORK/gpt-image"
+  "$ROOT/tests/gpt_image_check.c" "$ARCH/gpt.c" "$ARCH/block.c" "$ARCH/liamfs.c" "$ARCH/root_volume.c" -o "$WORK/gpt-image"
 "$WORK/gpt-image" "$@"

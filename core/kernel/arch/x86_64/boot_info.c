@@ -1,4 +1,5 @@
 #include "boot_info.h"
+#include "gpt.h"
 
 #define MULTIBOOT2_BOOTLOADER_MAGIC 0x36D76289U
 #define MULTIBOOT2_TAG_TYPE_END 0U
@@ -102,32 +103,49 @@ static u32 bounded_string_contains(const char *haystack, u32 haystack_size, cons
     return 0U;
 }
 
-/* Destructive diagnostics require an exact, complete command-line token. */
-static u32 storage_smoke_token_present(const char *line, u32 size)
+/* Exactly one storage-related option is accepted. Conflicting, duplicate,
+ * truncated or unknown options leave storage offline, never in write mode. */
+static u32 token_prefix(const char *token, u32 length, const char *prefix)
 {
-    const char flag[] = X86_64_STORAGE_SMOKE_FLAG;
-    const u32 length = sizeof(flag) - 1U;
-    if (size == 0U || size > X86_64_BOOT_COMMAND_LINE_MAX || line[size - 1U] != '\0') {
-        return 0U;
+    for (u32 i = 0; prefix[i]; ++i) {
+        if (i >= length || token[i] != prefix[i]) return 0U;
     }
+    return 1U;
+}
 
-    for (u32 i = 0U; i < size && line[i] != '\0'; ++i) {
-        if (i != 0U && line[i - 1U] != ' ' && line[i - 1U] != '\t') {
-            continue;
+static void parse_storage_options(const char *line, u32 size, struct x86_64_boot_summary *summary)
+{
+    static const char storage_prefix[] = "liam.x86_64.storage=";
+    static const char root_prefix[] = "liam.x86_64.root=";
+    static const char smoke[] = X86_64_STORAGE_SMOKE_FLAG;
+    u32 options = 0U, smoke_requested = 0U, root_requested = 0U;
+    u8 root_guid[16];
+    if (size == 0U || size > X86_64_BOOT_COMMAND_LINE_MAX || line[size-1U] != 0) return;
+    for (u32 i = 0; i + 1U < size; ++i) if (line[i] == 0) return;
+    for (u32 i = 0U; i + 1U < size;) {
+        if (line[i] == ' ' || line[i] == '\t') { ++i; continue; }
+        u32 start = i;
+        while (i + 1U < size && line[i] != ' ' && line[i] != '\t') ++i;
+        u32 length = i - start;
+        if (token_prefix(line+start, length, storage_prefix)) {
+            ++options;
+            if (length != sizeof(smoke)-1U || !token_prefix(line+start, length, smoke)) return;
+            smoke_requested = 1U;
+        } else if (token_prefix(line+start, length, root_prefix)) {
+            ++options;
+            if (length != sizeof(root_prefix)-1U + 36U) return;
+            char text[37];
+            for (u32 j = 0U; j < 36U; ++j) text[j] = line[start+sizeof(root_prefix)-1U+j];
+            text[36] = 0;
+            if (!x86_64_gpt_parse_guid(text, root_guid)) return;
+            root_requested = 1U;
         }
-        if (length >= size - i) {
-            break;
-        }
-        u32 j = 0U;
-        while (j < length && line[i + j] == flag[j]) {
-            ++j;
-        }
-        if (j == length && (line[i + j] == '\0' ||
-                            line[i + j] == ' ' || line[i + j] == '\t')) {
-            return 1U;
-        }
+        if (options > 1U) return;
     }
-    return 0U;
+    if (options != 1U) return;
+    summary->storage_smoke_requested = smoke_requested;
+    summary->installed_root_requested = root_requested;
+    if (root_requested) for (u32 i = 0; i < 16U; ++i) summary->installed_root_guid[i] = root_guid[i];
 }
 
 static void retain_memory_region(const struct multiboot2_mmap_entry *mmap_entry, struct x86_64_boot_summary *summary)
@@ -251,7 +269,11 @@ void x86_64_boot_info_parse(u32 magic, u32 boot_info_addr, struct x86_64_boot_su
         if (tag->type == MULTIBOOT2_TAG_TYPE_CMDLINE) {
             const char *command_line = (const char *)(tag + 1);
             const u32 command_line_size = tag->size - sizeof(*tag);
-            summary->storage_smoke_requested = storage_smoke_token_present(command_line, command_line_size);
+            if (summary->command_line_found) {
+                summary->multiboot2_valid = 0U;
+                break;
+            }
+            parse_storage_options(command_line, command_line_size, summary);
             summary->command_line_found = 1U;
             copy_bounded_string(summary->command_line, X86_64_BOOT_COMMAND_LINE_MAX,
                                 command_line, command_line_size);
@@ -287,12 +309,14 @@ void x86_64_boot_info_parse(u32 magic, u32 boot_info_addr, struct x86_64_boot_su
 
     if (end_tag_seen == 0U) {
         summary->storage_smoke_requested = 0U;
+        summary->installed_root_requested = 0U;
     }
     if (summary->multiboot2_valid == 0U) {
         summary->exception_test_requested = 0U;
         summary->irq_test_requested = 0U;
         summary->shell_interactive_requested = 0U;
         summary->storage_smoke_requested = 0U;
+        summary->installed_root_requested = 0U;
         x86_64_exception_self_test_requested = 0U;
         x86_64_irq_self_test_requested = 0U;
         x86_64_shell_interactive_requested = 0U;

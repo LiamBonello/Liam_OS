@@ -441,7 +441,9 @@ static u32 submit_sector_io(struct x86_64_nvme_state *state,
                             u32 opcode)
 {
     struct x86_64_nvme_command command;
-    if (state->namespace_ready == 0U || lba >= state->namespace_sectors) return 0U;
+    if (state->namespace_ready == 0U || lba >= state->namespace_sectors ||
+        (opcode != X86_64_NVME_IO_READ && opcode != X86_64_NVME_IO_WRITE) ||
+        (opcode == X86_64_NVME_IO_WRITE && !state->diagnostic_writes_allowed)) return 0U;
     clear_bytes(&command, sizeof(command));
 
     command.opcode = (u8)opcode;
@@ -508,14 +510,16 @@ static void run_write_smoke(struct x86_64_nvme_state *state,
 
 void x86_64_nvme_probe(struct x86_64_nvme_state *state,
                        const struct x86_64_storage_hw_state *storage,
-                       u32 disposable_smoke)
+                       u32 storage_mode)
 {
     clear_bytes(state, sizeof(*state));
 
-    if (storage == (const struct x86_64_storage_hw_state *)0 || disposable_smoke == 0U) {
+    if (storage == (const struct x86_64_storage_hw_state *)0 || (storage_mode != X86_64_STORAGE_DISPOSABLE_SMOKE &&
+         storage_mode != X86_64_STORAGE_INSTALLED_READ_ONLY)) {
         return;
     }
 
+    state->diagnostic_writes_allowed = storage_mode == X86_64_STORAGE_DISPOSABLE_SMOKE;
     state->controller_found = storage->nvme_controller_found;
     state->mmio_mapped = storage->nvme_mmio_mapped;
     state->registers_ready = storage->nvme_registers_read;
@@ -557,7 +561,7 @@ void x86_64_nvme_probe(struct x86_64_nvme_state *state,
     }
 
     run_read_smoke(state, storage);
-    run_write_smoke(state, storage);
+    if (state->diagnostic_writes_allowed) run_write_smoke(state, storage);
 
     state->initialized = 1U;
     state->driver_ready =
@@ -567,10 +571,9 @@ void x86_64_nvme_probe(struct x86_64_nvme_state *state,
          (state->io_queues_ready != 0U) &&
          (state->read_sector_ready != 0U) &&
          (state->read_error == 0U) &&
-         (state->write_sector_ready != 0U) &&
-         (state->write_error == 0U) &&
-         (state->write_readback_ready != 0U) &&
-         (state->write_pattern_ok != 0U)) ? 1U : 0U;
+         (!state->diagnostic_writes_allowed ||
+          (state->write_sector_ready != 0U && state->write_error == 0U &&
+           state->write_readback_ready != 0U && state->write_pattern_ok != 0U))) ? 1U : 0U;
 }
 
 u32 x86_64_nvme_read_sector(struct x86_64_nvme_state *state,
@@ -602,6 +605,7 @@ u32 x86_64_nvme_write_sector(struct x86_64_nvme_state *state,
     if ((state == (struct x86_64_nvme_state *)0) ||
         (buffer == (const void *)0) ||
         (state->driver_ready == 0U) ||
+        (!state->diagnostic_writes_allowed || !state->write_pattern_ok) ||
         (lba >= state->namespace_sectors) ||
         (active_nvme_state != state) ||
         (active_nvme_storage == (const struct x86_64_storage_hw_state *)0)) {

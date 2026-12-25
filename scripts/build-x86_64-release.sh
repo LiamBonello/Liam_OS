@@ -35,11 +35,12 @@ require_tool mkdir
 require_tool wc
 
 cd "$ROOT"
+# Fail early if the installed disk can no longer boot and mount its root.
+make check-x86_64-installed-disk
+make check-x86_64-installer
 make check
 make check-x86_64-uefi
 make check-x86_64-disk-safety
-make check-x86_64-installed-disk
-make check-x86_64-installer
 
 mkdir -p "$DIST"
 cp "$ISO_SRC" "$ISO_OUT"
@@ -78,7 +79,7 @@ sh "$ROOT/scripts/print-x86_64-hardware-profile.sh" > "$HARDWARE_PROFILE"
   printf '%s\n' "- make check-x86_64-disk-safety and make check-x86_64-installer passed"
   printf '%s\n' "- make check-x86_64-usb passed in a 2 GiB UEFI VM; GPT and ESP geometry validated"
   printf 'Source commit: %s\n' "$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
-  printf '%s\n' "- Experimental VM images only: normal boot holds storage offline; not a production release."
+  printf '%s\n' "- Experimental VM images only: live boot holds storage offline; installed test root is read-only. Not a production release."
   printf '%s\n' "- The current boot paths are BIOS/CSM GRUB multiboot2 and UEFI GRUB multiboot2"
   printf '%s\n' ""
   printf '%s\n' "Hardware profile:"

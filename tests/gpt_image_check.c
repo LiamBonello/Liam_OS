@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include "gpt.h"
 #include "liamfs.h"
+#include "root_volume.h"
 
 #define ROOT_START_LBA 133120ULL
 #define ROOT_SECTORS 32768ULL
@@ -83,11 +84,6 @@ static int format_root(const char *path)
     return 0;
 }
 
-static u32 read_root(void *context, u64 relative_lba, void *buffer)
-{
-    return x86_64_gpt_partition_read(&table, 1U, read_image, context, relative_lba, buffer);
-}
-
 int main(int argc, char **argv)
 {
     static const u8 esp_guid[] = {0x28,0x73,0x2a,0xc1,0x1f,0xf8,0xd2,0x11,
@@ -145,10 +141,34 @@ int main(int argc, char **argv)
         } else {
             struct x86_64_block_state block;
             x86_64_block_init(&block);
-            if (!x86_64_block_register_device(0U, 512U, ROOT_SECTORS, 0U,
-                                              &fd, read_root, NULL) || !verify_root(0U))
+            if (!x86_64_block_register_device(0U, 512U, table.disk_sectors, 0U,
+                                              &fd, read_image, NULL) ||
+                !x86_64_root_volume_mount_read_only(table.partitions[1].unique_guid))
                 reason = "LiamFS root is corrupt or missing installation marker";
         }
+    }
+    if (!reason && installed) {
+        struct x86_64_block_state block;
+        u8 wrong[16];
+        memcpy(wrong, table.partitions[1].unique_guid, sizeof(wrong));
+        wrong[0] ^= 0x80U;
+        x86_64_block_init(&block);
+        if (!x86_64_block_register_device(0U, 512U, table.disk_sectors, 0U,
+                                            &fd, read_image, NULL) ||
+            x86_64_root_volume_mount_read_only(wrong))
+            reason = "incorrect root identity was accepted";
+        x86_64_block_init(&block);
+        if (!x86_64_block_register_device(0U, 512U, table.disk_sectors, 0U,
+                                            &fd, read_image, NULL) ||
+            !x86_64_block_register_device(1U, 512U, table.disk_sectors, 0U,
+                                            &fd, read_image, NULL) ||
+            x86_64_root_volume_mount_read_only(table.partitions[1].unique_guid))
+            reason = "duplicate root identity was accepted";
+        x86_64_block_init(&block);
+        if (!x86_64_block_register_device(0U, 512U, table.disk_sectors, 1U,
+                                            &fd, read_image, write_image) ||
+            x86_64_root_volume_mount_read_only(table.partitions[1].unique_guid))
+            reason = "writable parent accepted in read-only root path";
     }
     close(fd);
     if (reason != NULL) {

@@ -39,6 +39,35 @@ static u32 zero(const u8 *p, usize size)
     return 1U;
 }
 
+static u32 hex_digit(char c)
+{
+    if (c >= '0' && c <= '9') return (u32)(c - '0');
+    if (c >= 'a' && c <= 'f') return (u32)(c - 'a') + 10U;
+    if (c >= 'A' && c <= 'F') return (u32)(c - 'A') + 10U;
+    return 16U;
+}
+
+u32 x86_64_gpt_parse_guid(const char *text, u8 *guid)
+{
+    static const u8 wire_order[16] = {3,2,1,0,5,4,7,6,8,9,10,11,12,13,14,15};
+    u8 parsed[16];
+    u32 pos = 0U;
+    if (!text || !guid) return 0U;
+    for (u32 i = 0; i < 16U; ++i) {
+        if (i == 4U || i == 6U || i == 8U || i == 10U) {
+            if (text[pos++] != '-') return 0U;
+        }
+        u32 high = hex_digit(text[pos++]);
+        if (high > 15U) return 0U;
+        u32 low = hex_digit(text[pos++]);
+        if (low > 15U) return 0U;
+        parsed[wire_order[i]] = (u8)((high << 4U) | low);
+    }
+    if (text[pos] != 0 || zero(parsed, 16U)) return 0U;
+    for (u32 i = 0; i < 16U; ++i) guid[i] = parsed[i];
+    return 1U;
+}
+
 static u32 crc_update(u32 crc, const u8 *data, usize length)
 {
     for (usize i = 0U; i < length; ++i) {

@@ -114,6 +114,7 @@ static u32 allocate_page(u64 *page)
 static void clear_ahci_state(struct x86_64_ahci_state *state)
 {
     state->initialized = 0U;
+    state->diagnostic_writes_allowed = 0U;
     state->controller_found = 0U;
     state->bar_ready = 0U;
     state->mmio_mapped = 0U;
@@ -214,6 +215,16 @@ static void bind_command_engine_buffers(struct x86_64_ahci_state *state,
     }
 
     port_regs = selected_port_regs(state, storage);
+    /* Never replace firmware DMA pointers while commands are active. */
+    if (port_regs->ci != 0U || port_regs->sact != 0U) return;
+    port_regs->cmd &= ~X86_64_AHCI_PORT_CMD_ST;
+    u32 stopped = 0U;
+    wait_for_port_bits_clear(port_regs, X86_64_AHCI_PORT_CMD_CR, &stopped);
+    if (!stopped) return;
+    port_regs->cmd &= ~X86_64_AHCI_PORT_CMD_FRE;
+    wait_for_port_bits_clear(port_regs, X86_64_AHCI_PORT_CMD_FR, &stopped);
+    if (!stopped || port_regs->ci != 0U || port_regs->sact != 0U) return;
+    state->command_engine_stopped = 1U;
 
     port_regs->clb = lower32(state->command_list_page);
     port_regs->clbu = clb_hi;
@@ -235,22 +246,11 @@ static void start_command_engine(struct x86_64_ahci_state *state,
                                  const struct x86_64_storage_hw_state *storage)
 {
     struct x86_64_ahci_port_registers *port_regs;
-    u32 stopped;
-
-    if (state->command_port_programmed == 0U) {
+    if (state->command_port_programmed == 0U || state->command_engine_stopped == 0U) {
         return;
     }
 
     port_regs = selected_port_regs(state, storage);
-    port_regs->cmd &= ~(X86_64_AHCI_PORT_CMD_ST | X86_64_AHCI_PORT_CMD_FRE);
-    wait_for_port_bits_clear(port_regs,
-                             X86_64_AHCI_PORT_CMD_CR | X86_64_AHCI_PORT_CMD_FR,
-                             &stopped);
-    state->command_engine_stopped = stopped;
-    if (state->command_engine_stopped == 0U) {
-        return;
-    }
-
     port_regs->cmd |= X86_64_AHCI_PORT_CMD_FRE;
     port_regs->cmd |= X86_64_AHCI_PORT_CMD_ST;
     state->command_engine_started =
@@ -343,6 +343,7 @@ static void prepare_dma_ext_command(struct x86_64_ahci_state *state,
     u32 buffer_hi = upper32(state->dma_buffer_page);
 
     if (state->command_engine_ready == 0U ||
+        (is_write && !state->diagnostic_writes_allowed) ||
         (command != X86_64_AHCI_ATA_CMD_IDENTIFY && lba >= state->sector_count)) {
         return;
     }
@@ -524,14 +525,14 @@ static u32 identify_device(struct x86_64_ahci_state *state,
 }
 
 static void run_read_smoke(struct x86_64_ahci_state *state,
-                           const struct x86_64_storage_hw_state *storage)
+                           const struct x86_64_storage_hw_state *storage, u32 require_blank)
 {
     reset_read_request_state(state);
     prepare_dma_ext_command(state, 0ULL, X86_64_AHCI_ATA_CMD_READ_DMA_EXT, 0U);
     issue_dma_ext_command(state, storage, 0U);
     state->driver_ready =
         ((state->read_sector_ready != 0U) &&
-         (state->read_sector_zeroed != 0U) &&
+         (!require_blank || state->read_sector_zeroed != 0U) &&
          (state->read_error == 0U)) ? 1U : 0U;
     report_read_smoke(state);
 }
@@ -586,6 +587,7 @@ u32 x86_64_ahci_read_sector(struct x86_64_ahci_state *state,
     if ((state == (struct x86_64_ahci_state *)0) ||
         (storage == (const struct x86_64_storage_hw_state *)0) ||
         (buffer == (void *)0) ||
+        (state->driver_ready == 0U) ||
         (state->command_engine_ready == 0U) ||
         (lba >= state->sector_count)) {
         return 0U;
@@ -610,6 +612,7 @@ u32 x86_64_ahci_write_sector(struct x86_64_ahci_state *state,
     if ((state == (struct x86_64_ahci_state *)0) ||
         (storage == (const struct x86_64_storage_hw_state *)0) ||
         (buffer == (const void *)0) ||
+        (!state->diagnostic_writes_allowed || !state->write_pattern_ok || !state->driver_ready) ||
         (state->command_engine_ready == 0U) ||
         (lba >= state->sector_count)) {
         return 0U;
@@ -628,14 +631,16 @@ u32 x86_64_ahci_write_sector(struct x86_64_ahci_state *state,
 
 void x86_64_ahci_probe(struct x86_64_ahci_state *state,
                        const struct x86_64_storage_hw_state *storage,
-                       u32 disposable_smoke)
+                       u32 storage_mode)
 {
     clear_ahci_state(state);
 
-    if (storage == 0 || disposable_smoke == 0U) {
+    if (storage == 0 || (storage_mode != X86_64_STORAGE_DISPOSABLE_SMOKE &&
+                         storage_mode != X86_64_STORAGE_INSTALLED_READ_ONLY)) {
         return;
     }
 
+    state->diagnostic_writes_allowed = storage_mode == X86_64_STORAGE_DISPOSABLE_SMOKE;
     state->controller_found = storage->ahci_controller_found;
     state->bar_ready = storage->ahci_mmio_bar_ready;
     state->mmio_mapped = storage->ahci_mmio_mapped;
@@ -675,7 +680,8 @@ void x86_64_ahci_probe(struct x86_64_ahci_state *state,
             }
 
             state->device_ports |= port_bit;
-            if (state->ports_scanned == 0U) {
+            if (state->ports_scanned == 0U ||
+                (sig == X86_64_AHCI_SIG_ATA && state->first_device_signature != X86_64_AHCI_SIG_ATA)) {
                 state->first_device_port = port;
                 state->first_device_signature = sig;
                 state->first_device_status = ssts;
@@ -683,19 +689,21 @@ void x86_64_ahci_probe(struct x86_64_ahci_state *state,
 
             if (sig == X86_64_AHCI_SIG_ATAPI) {
                 state->atapi_device_ports |= port_bit;
-            } else {
+            } else if (sig == X86_64_AHCI_SIG_ATA) {
                 state->sata_device_ports |= port_bit;
             }
 
             state->ports_scanned++;
         }
 
+        if (storage_mode == X86_64_STORAGE_INSTALLED_READ_ONLY &&
+            (state->sata_device_ports & (state->sata_device_ports - 1U))) return;
         allocate_command_engine_buffers(state);
         bind_command_engine_buffers(state, storage);
         start_command_engine(state, storage);
         if (identify_device(state, storage)) {
-            run_read_smoke(state, storage);
-            run_write_smoke(state, storage);
+            run_read_smoke(state, storage, state->diagnostic_writes_allowed);
+            if (state->diagnostic_writes_allowed) run_write_smoke(state, storage);
         }
     }
 

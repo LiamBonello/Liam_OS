@@ -22,6 +22,8 @@ struct x86_64_gpt_table {
     struct x86_64_gpt_partition partitions[X86_64_GPT_MAX_PARTITIONS];
 };
 
+/* Canonical UUID text to GPT little-endian wire bytes. */
+u32 x86_64_gpt_parse_guid(const char *text, u8 *guid);
 u32 x86_64_gpt_crc32(const void *data, usize length);
 u32 x86_64_gpt_read(x86_64_block_read_sector_fn read_sector, void *context,
                     u64 disk_sectors, struct x86_64_gpt_table *table);

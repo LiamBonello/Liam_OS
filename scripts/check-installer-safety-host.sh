@@ -17,10 +17,15 @@ cat > "$WORK/bin/sgdisk" <<'MOCK'
 #!/bin/sh
 set -eu
 mode=gpt
+guid=""
 for arg in "$@"; do
-  case "$arg" in --typecode=2:*) mode=gpt-installed ;; esac
+  case "$arg" in --typecode=2:*) mode=gpt-installed ;; --partition-guid=2:*) guid="${arg#--partition-guid=2:}" ;; esac
   target="$arg"
 done
+if [ "$mode" = gpt-installed ]; then
+  test -n "$guid"
+  exec python3 "$LIAM_TEST_FIXTURE" "$mode" "$target" "$guid"
+fi
 exec python3 "$LIAM_TEST_FIXTURE" "$mode" "$target"
 MOCK
 cat > "$WORK/bin/mformat" <<'MOCK'

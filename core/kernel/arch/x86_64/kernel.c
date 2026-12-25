@@ -18,6 +18,7 @@
 #include "pci.h"
 #include "pmm.h"
 #include "runtime.h"
+#include "root_volume.h"
 #include "storage_hw.h"
 #include "syscall_msr.h"
 #include "tss.h"
@@ -196,6 +197,7 @@ static void report_liamfs_state(const struct x86_64_liamfs_state *state)
     x86_64_serial_write_u32("LiamFS block ready: ", state->block_ready);
     x86_64_serial_write_u32("LiamFS formatted: ", state->formatted);
     x86_64_serial_write_u32("LiamFS mounted: ", state->mounted);
+    x86_64_serial_write_u32("LiamFS read only: ", state->read_only);
     x86_64_serial_write_u32("LiamFS superblock valid: ", state->superblock_valid);
     x86_64_serial_write_u32("LiamFS backup superblock valid: ", state->backup_superblock_valid);
     x86_64_serial_write_u32("LiamFS backup superblock written: ", state->backup_superblock_written);
@@ -877,8 +879,12 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     x86_64_storage_hw_apply_ahci_mapping(&storage_hw_state, &paging_builder);
     u32 disposable_smoke = context.boot_info.storage_smoke_requested;
     x86_64_serial_write_u32("Disposable storage smoke enabled: ", disposable_smoke);
-    x86_64_ahci_probe(&ahci_state, &storage_hw_state, disposable_smoke);
-    x86_64_nvme_probe(&nvme_state, &storage_hw_state, disposable_smoke);
+    u32 installed_root = context.boot_info.installed_root_requested;
+    u32 storage_mode = disposable_smoke ? X86_64_STORAGE_DISPOSABLE_SMOKE :
+        (installed_root ? X86_64_STORAGE_INSTALLED_READ_ONLY : X86_64_STORAGE_OFF);
+    x86_64_serial_write_u32("Installed root read-only requested: ", installed_root);
+    x86_64_ahci_probe(&ahci_state, &storage_hw_state, storage_mode);
+    x86_64_nvme_probe(&nvme_state, &storage_hw_state, storage_mode);
     x86_64_block_init(&block_state);
     ahci_block_context.ahci = &ahci_state;
     ahci_block_context.storage = &storage_hw_state;
@@ -886,10 +892,10 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
         (void)x86_64_block_register_device(0U,
                                            X86_64_BLOCK_SECTOR_SIZE,
                                            ahci_state.sector_count,
-                                           ahci_state.write_pattern_ok,
+                                           disposable_smoke && ahci_state.write_pattern_ok,
                                            &ahci_block_context,
                                            ahci_block_read_sector,
-                                           ahci_block_write_sector);
+                                           disposable_smoke ? ahci_block_write_sector : 0);
         (void)x86_64_block_read_sector(0U, 0ULL, block_smoke_sector);
         (void)x86_64_block_read_sector(0U, 0ULL, block_smoke_sector);
     }
@@ -899,24 +905,35 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
             x86_64_block_register_device(1U,
                                          X86_64_BLOCK_SECTOR_SIZE,
                                          nvme_state.namespace_sectors,
-                                         1U,
+                                         disposable_smoke && nvme_state.write_pattern_ok,
                                          &nvme_block_context,
                                          nvme_block_read_sector,
-                                         nvme_block_write_sector);
+                                         disposable_smoke ? nvme_block_write_sector : 0);
     }
     block_state = *x86_64_block_get_state();
     storage_hw_state.block_driver_ready = block_state.driver_ready;
-    x86_64_liamfs_mount_and_smoke(&liamfs_state, 0U, disposable_smoke);
     static const char persistent_config[] = "storage.persistent=liamfs\n";
-    u32 persistent_etc_ready = x86_64_liamfs_ensure_directory("etc");
-    u32 persistent_config_ready =
-        x86_64_liamfs_ensure_file("etc/liam.conf", persistent_config,
-                                  (u32)(sizeof(persistent_config) - 1U));
-    storage_hw_state.persistent_ready =
-        ((liamfs_state.smoke_ok != 0U) &&
-         (persistent_etc_ready != 0U) &&
-         (persistent_config_ready != 0U) &&
-         (persistent_config_matches(persistent_config, (u32)(sizeof(persistent_config) - 1U)) != 0U)) ? 1U : 0U;
+    if (installed_root) {
+        u32 root_ready = x86_64_root_volume_mount_read_only(context.boot_info.installed_root_guid);
+        liamfs_state = *x86_64_liamfs_get_state();
+        x86_64_serial_write_u32("Installed root read-only ready: ", root_ready);
+        x86_64_serial_write_u32("Installed root block writes: ", x86_64_block_get_state()->write_requests);
+        /* Read-only data availability is not writable persistent storage. */
+        storage_hw_state.persistent_ready = 0U;
+    } else {
+        x86_64_liamfs_mount_and_smoke(&liamfs_state, 0U, disposable_smoke);
+        u32 persistent_etc_ready = x86_64_liamfs_ensure_directory("etc");
+        u32 persistent_config_ready =
+            x86_64_liamfs_ensure_file("etc/liam.conf", persistent_config,
+                                      (u32)(sizeof(persistent_config) - 1U));
+        storage_hw_state.persistent_ready =
+            ((liamfs_state.smoke_ok != 0U) &&
+             (persistent_etc_ready != 0U) &&
+             (persistent_config_ready != 0U) &&
+             (persistent_config_matches(persistent_config, (u32)(sizeof(persistent_config) - 1U)) != 0U)) ? 1U : 0U;
+    }
+    block_state = *x86_64_block_get_state();
+    storage_hw_state.block_driver_ready = block_state.driver_ready;
     x86_64_ahci_publish_state(&ahci_state);
     x86_64_nvme_publish_state(&nvme_state);
     x86_64_storage_hw_publish_state(&storage_hw_state);

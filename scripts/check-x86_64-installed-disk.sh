@@ -3,7 +3,11 @@ set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE="$ROOT/dist/liam_os_x86_64_installed.img"
-LOG="${TMPDIR:-/tmp}/liam_os_x86_64_installed_disk.log"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/liam-installed-test.XXXXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+trap 'exit 1' INT TERM
+LOG="$WORK/serial.log"
+VM_IMAGE="$WORK/nvme.img"
 
 find_ovmf_code() {
   for path in \
@@ -32,6 +36,7 @@ require_marker() {
 
 "$ROOT/scripts/build-x86_64-installed-image.sh" >/dev/null
 "$ROOT/scripts/check-gpt-image.sh" --installed "$IMAGE"
+cp "$IMAGE" "$VM_IMAGE"
 
 OVMF_CODE="$(find_ovmf_code || true)"
 if [ -z "$OVMF_CODE" ]; then
@@ -48,8 +53,8 @@ timeout 60s qemu-system-x86_64 \
   -monitor none \
   -serial stdio \
   -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
-  -drive if=none,id=liamdisk,file="$IMAGE",format=raw,readonly=on \
-  -device virtio-blk-pci,drive=liamdisk \
+  -drive if=none,id=liamdisk,file="$VM_IMAGE",format=raw \
+  -device nvme,drive=liamdisk,serial=liam-installed-root,bootindex=1 \
   -boot c >"$LOG" 2>&1
 status=$?
 set -e
@@ -62,6 +67,10 @@ fi
 require_marker "boot-pipeline: GRUB ready"
 require_marker "boot-pipeline: Kernel ready"
 require_marker "Liam_OS x86_64 shell online"
+require_marker "Installed root read-only ready: 1"
+require_marker "Installed root block writes: 0"
+require_marker "LiamFS read only: 1"
+cmp -s "$IMAGE" "$VM_IMAGE" || { echo "FAIL: NVMe installed boot modified disk"; exit 1; }
 
-printf '%s\n' "x86_64 installed-disk smoke test passed"
+printf '%s\n' "x86_64 installed-disk NVMe read-only mount and disk integrity passed"
 printf 'x86_64 installed-disk log: %s\n' "$LOG"

@@ -22,7 +22,7 @@ and [exact SKU specifications](https://tweakers.net/pricewatch/1425496/asus-rog-
 
 1. Validate the latest exact raw USB artifact in CI; verify hashes and use an
    isolated VM before a live test. In the first live USB test, do not overwrite or repartition either
-   physical disk. Normal Liam OS boots leave storage offline.
+   physical disk. Live USB boots leave storage offline. The installed test image requests a strictly read-only mount by unique GPT ID; no native physical installation is enabled.
 2. Confirm cold boot, firmware GOP, framebuffer geometry and visible shell,
    then keyboard input (internal PS/2 or USB HID), external USB keyboard,
    pointer and external display. The firmware GOP is not accelerated graphics.

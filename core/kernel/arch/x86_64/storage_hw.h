@@ -6,6 +6,10 @@
 
 struct x86_64_paging_builder_state;
 
+#define X86_64_STORAGE_OFF 0U
+#define X86_64_STORAGE_DISPOSABLE_SMOKE 1U
+#define X86_64_STORAGE_INSTALLED_READ_ONLY 2U
+
 struct x86_64_storage_hw_state {
     u32 initialized;
     u32 pci_ready;

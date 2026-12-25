@@ -83,6 +83,8 @@
 ./core/kernel/arch/x86_64/pmm_plan.h
 ./core/kernel/arch/x86_64/process.c
 ./core/kernel/arch/x86_64/process.h
+./core/kernel/arch/x86_64/root_volume.c
+./core/kernel/arch/x86_64/root_volume.h
 ./core/kernel/arch/x86_64/runtime.c
 ./core/kernel/arch/x86_64/runtime.h
 ./core/kernel/arch/x86_64/start.asm

@@ -56,6 +56,7 @@ u32 x86_64_block_register_device(u32 id,
                                  void *context,
                                  x86_64_block_read_sector_fn read_sector,
                                  x86_64_block_write_sector_fn write_sector);
+u32 x86_64_block_device_geometry(u32 id, u64 *sector_count, u32 *write_supported);
 u32 x86_64_block_read_sector(u32 id, u64 lba, void *buffer);
 u32 x86_64_block_write_sector(u32 id, u64 lba, const void *buffer);
 const struct x86_64_block_state *x86_64_block_get_state(void);

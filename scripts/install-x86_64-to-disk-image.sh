@@ -13,6 +13,8 @@ ROOT_SIZE_SECTORS=32768
 ROOT_SIZE_BYTES=$((ROOT_SIZE_SECTORS * 512))
 LIAMFS_TYPE_GUID=fa96ba3a-1410-4fb9-a3f0-3845ab23a796
 INSTALLED=0
+ROOT_GUID=""
+BOOT_ROOT_ARG=""
 DISK_SIZE="${LIAM_OS_INSTALL_DISK_SIZE:-96M}"
 CONFIRM_TEXT="INSTALL LIAM_OS"
 ASSUME_YES=0
@@ -134,13 +136,19 @@ make x86_64-iso
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/liam-image.XXXXXXXX")"
 STAGED="$(mktemp "$PARENT/.liam-image.XXXXXXXX")"
 
-cat > "$WORK/grub.cfg" <<'GRUBCFG'
+if [ "$INSTALLED" -eq 1 ]; then
+  # The root selector is unique to this installation, not merely a type GUID.
+  ROOT_GUID="$(cat /proc/sys/kernel/random/uuid)"
+  BOOT_ROOT_ARG="liam.x86_64.root=$ROOT_GUID"
+fi
+
+cat > "$WORK/grub.cfg" <<GRUBCFG
 set timeout=0
 set default=0
 
-menuentry "Liam_OS x86_64 live (experimental)" {
+menuentry "Liam_OS x86_64 (experimental)" {
     search --file --no-floppy --set=root /liam_os/kernel.elf
-    multiboot2 /liam_os/kernel.elf liam.x86_64.shell=interactive
+    multiboot2 /liam_os/kernel.elf liam.x86_64.shell=interactive $BOOT_ROOT_ARG
     boot
 }
 GRUBCFG
@@ -154,7 +162,7 @@ grub-mkstandalone \
 truncate -s "$DISK_SIZE" "$STAGED"
 set -- --clear --new="1:$ESP_START_LBA:+64M" --typecode=1:EF00 --change-name=1:LIAM_OS_ESP
 if [ "$INSTALLED" -eq 1 ]; then
-  set -- "$@" --new="2:$ROOT_START_LBA:+16M" --typecode="2:$LIAMFS_TYPE_GUID" --change-name=2:LIAM_OS_ROOT
+  set -- "$@" --new="2:$ROOT_START_LBA:+16M" --typecode="2:$LIAMFS_TYPE_GUID" --change-name=2:LIAM_OS_ROOT --partition-guid="2:$ROOT_GUID"
 fi
 sgdisk "$@" "$STAGED" >/dev/null
 
