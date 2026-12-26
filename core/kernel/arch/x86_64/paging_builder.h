@@ -3,13 +3,14 @@
 
 #include "boot_info.h"
 #include "memory_layout.h"
+#include "mmio_layout.h"
 #include "paging_plan.h"
 #include "storage_hw.h"
 #include "types.h"
 
 #define X86_64_PAGING_BUILDER_ENTRIES 512U
 #define X86_64_FRAMEBUFFER_VIRTUAL_BASE 0xFFFF900000000000ULL
-#define X86_64_AHCI_MMIO_VIRTUAL_BASE 0xFFFF910000000000ULL
+#define X86_64_AHCI_MMIO_VIRTUAL_BASE X86_64_MMIO_VIRTUAL_BASE
 #define X86_64_PAGING_BUILDER_TABLE_PAGES 15U
 #define X86_64_PAGING_BUILDER_USER_CODE_PAGES 2U
 #define X86_64_PAGING_BUILDER_USER_PHYSICAL_PAGES (X86_64_PAGING_BUILDER_USER_CODE_PAGES + 1U)
@@ -45,6 +46,7 @@ struct x86_64_paging_builder_state {
     u64 ahci_mmio_virtual_base;
     u64 ahci_mmio_virtual_address;
     u64 ahci_mmio_bytes;
+    struct x86_64_mmio_slot mmio_slots[X86_64_MMIO_SLOT_COUNT];
     u32 framebuffer_huge_pages;
     u32 ahci_mmio_huge_pages;
     u32 pml4_present_entries;

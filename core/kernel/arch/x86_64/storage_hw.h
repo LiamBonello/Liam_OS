@@ -49,6 +49,8 @@ struct x86_64_storage_hw_state {
     u32 xhci_bar0_64bit;
     u64 xhci_mmio_base;
     u32 xhci_mmio_bar_ready;
+    u64 e1000_mmio_base;
+    u64 hda_mmio_base;
 };
 
 struct x86_64_audio_runtime_status {

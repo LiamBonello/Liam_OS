@@ -191,11 +191,6 @@ static u32 allocate_dma_page(u64 *page)
     return 1U;
 }
 
-static u64 align_down_huge(u64 value)
-{
-    return value & ~(X86_64_HUGE_PAGE_SIZE - 1ULL);
-}
-
 static u32 enable_e1000_command(u32 bus, u32 device, u32 function, u32 command_status)
 {
     u32 command = command_status & 0xFFFFU;
@@ -1422,25 +1417,11 @@ void x86_64_pci_scan(struct x86_64_pci_state *state)
 void x86_64_pci_apply_e1000_mmio_mapping(const struct x86_64_paging_builder_state *builder)
 {
     struct x86_64_pci_state *state = last_pci_scan_state;
-    u64 e1000_physical_base;
-    u64 e1000_offset;
-
-    if ((state == 0) || (builder == 0) || (state->first_e1000_found == 0U)) {
-        return;
-    }
-
-    e1000_physical_base = align_down_huge((u64)state->network_bar0_base);
-    e1000_offset = (u64)state->network_bar0_base - e1000_physical_base;
-
-    if ((state->network_mmio_ready != 0U) &&
-        (builder->ahci_mmio_mapped != 0U) &&
-        (builder->ahci_mmio_physical_base <= e1000_physical_base) &&
-        ((e1000_physical_base + e1000_offset) <
-         (builder->ahci_mmio_physical_base + builder->ahci_mmio_bytes))) {
-        state->network_mmio_virtual_address =
-            builder->ahci_mmio_virtual_base +
-            ((u64)state->network_bar0_base - builder->ahci_mmio_physical_base);
-        state->network_mmio_mapped = 1U;
+    if ((state == 0) || (builder == 0) || (state->first_e1000_found == 0U)) return;
+    if (state->network_mmio_ready && builder->builder_ok) {
+        state->network_mmio_virtual_address = x86_64_mmio_slot_address(
+            &builder->mmio_slots[X86_64_MMIO_E1000], (u64)state->network_bar0_base);
+        state->network_mmio_mapped = state->network_mmio_virtual_address != 0ULL;
     }
 
     probe_e1000_mmio_registers(state);
@@ -1451,23 +1432,11 @@ void x86_64_pci_apply_e1000_mmio_mapping(const struct x86_64_paging_builder_stat
 void x86_64_pci_apply_xhci_mmio_mapping(const struct x86_64_paging_builder_state *builder)
 {
     struct x86_64_pci_state *state = last_pci_scan_state;
-    u64 xhci_physical_base;
-
-    if ((state == 0) || (builder == 0) || (state->first_xhci_found == 0U)) {
-        return;
-    }
-
-    xhci_physical_base = state->usb_xhci_mmio_base;
-    if ((state->usb_xhci_bar0_memory != 0U) &&
-        (xhci_physical_base != 0ULL) &&
-        (builder->ahci_mmio_mapped != 0U) &&
-        (builder->ahci_mmio_physical_base <= xhci_physical_base) &&
-        (xhci_physical_base <
-         (builder->ahci_mmio_physical_base + builder->ahci_mmio_bytes))) {
-        state->usb_xhci_mmio_virtual_address =
-            builder->ahci_mmio_virtual_base +
-            (xhci_physical_base - builder->ahci_mmio_physical_base);
-        state->usb_xhci_mmio_mapped = 1U;
+    if ((state == 0) || (builder == 0) || (state->first_xhci_found == 0U)) return;
+    if (state->usb_xhci_bar0_memory && builder->builder_ok) {
+        state->usb_xhci_mmio_virtual_address = x86_64_mmio_slot_address(
+            &builder->mmio_slots[X86_64_MMIO_XHCI], state->usb_xhci_mmio_base);
+        state->usb_xhci_mmio_mapped = state->usb_xhci_mmio_virtual_address != 0ULL;
     }
 
     probe_xhci_mmio_registers(state);

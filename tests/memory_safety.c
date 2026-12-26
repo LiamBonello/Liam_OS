@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include "pmm.h"
 #include "user_access.h"
+#include "mmio_layout.h"
 
 static u64 tables[4][512];
 
@@ -96,8 +97,29 @@ static void test_framebuffer_reservation(void)
     assert(!x86_64_pmm_alloc_page());
 }
 
+static void test_sparse_mmio(void)
+{
+    u64 pd[512] = {0};
+    struct x86_64_mmio_slot slots[X86_64_MMIO_SLOT_COUNT] = {0};
+    assert(x86_64_mmio_map_slot(&slots[X86_64_MMIO_AHCI], pd, X86_64_MMIO_AHCI, 0x81080000ULL));
+    assert(x86_64_mmio_map_slot(&slots[X86_64_MMIO_XHCI], pd, X86_64_MMIO_XHCI, 0xC000004000ULL));
+    assert(x86_64_mmio_map_slot(&slots[X86_64_MMIO_NVME], pd, X86_64_MMIO_NVME, 0xC0001FF000ULL) == 2);
+    assert(x86_64_mmio_slot_address(&slots[X86_64_MMIO_XHCI], 0xC000004000ULL) == X86_64_MMIO_VIRTUAL_BASE + 4ULL * X86_64_HUGE_PAGE_SIZE + 0x4000);
+    assert(!x86_64_mmio_slot_address(&slots[X86_64_MMIO_XHCI], 0x81080000ULL));
+    assert(pd[4] == (0xC000000000ULL | X86_64_MMIO_FLAGS));
+    assert(pd[2] == (0xC000000000ULL | X86_64_MMIO_FLAGS));
+    assert(pd[3] == (0xC000200000ULL | X86_64_MMIO_FLAGS));
+    assert(!(pd[4] & 4ULL));
+    assert(!pd[5] && !pd[6] && !pd[511]);
+    assert(!x86_64_mmio_map_slot(&slots[X86_64_MMIO_HDA], pd, X86_64_MMIO_HDA, 0));
+    assert(!x86_64_mmio_map_slot(&slots[X86_64_MMIO_HDA], pd, X86_64_MMIO_HDA, ~0ULL));
+    assert(!x86_64_mmio_map_slot(&slots[X86_64_MMIO_HDA], pd, X86_64_MMIO_SLOT_COUNT, 0x81080000));
+    assert(!pd[8]);
+}
+
 int main(void)
 {
+    test_sparse_mmio();
     test_user_access();
     test_pmm();
     test_framebuffer_reservation();

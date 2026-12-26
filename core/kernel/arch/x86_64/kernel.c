@@ -878,6 +878,12 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     x86_64_paging_plan_init(&paging_plan, &context.memory_layout, &context.pmm_plan);
     x86_64_paging_builder_init(&paging_builder, &context.memory_layout, &paging_plan, &context.boot_info, &storage_hw_state);
     x86_64_paging_builder_activate(&paging_activation, &paging_builder);
+    x86_64_serial_write_u32("Boot paging activation ready: ", paging_activation.activation_ok);
+    if (!paging_activation.activation_ok) {
+        report_paging_builder(&paging_builder);
+        x86_64_serial_write_line("Fatal: paging activation failed; refusing unmapped access");
+        for (;;) __asm__ volatile ("cli; hlt");
+    }
     x86_64_storage_hw_apply_ahci_mapping(&storage_hw_state, &paging_builder);
     u32 disposable_smoke = context.boot_info.storage_smoke_requested;
     x86_64_serial_write_u32("Disposable storage smoke enabled: ", disposable_smoke);

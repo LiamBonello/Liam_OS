@@ -10,11 +10,8 @@ trap 'exit 1' INT TERM
 LOG="$WORK/serial.log"
 test -f "$IMAGE" && test ! -L "$IMAGE"
 "$ROOT/scripts/check-gpt-image.sh" "$IMAGE"
-OVMF_CODE=""
-for path in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/ovmf/OVMF.fd; do
-  if [ -f "$path" ]; then OVMF_CODE="$path"; break; fi
-done
-if [ -z "$OVMF_CODE" ]; then echo "Missing OVMF firmware" >&2; exit 1; fi
+. "$ROOT/scripts/ovmf-pair.sh"
+prepare_ovmf_pair "$WORK"
 
 # This validates the actual raw USB artifact and a modern/larger RAM configuration.
 # Read-only disk protects the generated image and catches unexpected write requests.
@@ -27,7 +24,9 @@ for disk in sata nvme; do
 done
 set -- qemu-system-x86_64 \
   -m 2048 -display none -monitor none -serial stdio -no-reboot \
-  -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
+  -d cpu_reset,guest_errors -D "$WORK/qemu-debug.log" \
+  -drive if=pflash,unit=0,format=raw,readonly=on,file="$OVMF_CODE" \
+  -drive if=pflash,unit=1,format=raw,file="$OVMF_VARS" \
   -device qemu-xhci,id=xhci \
   -drive if=none,id=liamusb,file="$IMAGE",format=raw,readonly=on \
   -device usb-storage,bus=xhci.0,drive=liamusb,bootindex=1 \
@@ -42,8 +41,11 @@ if [ "$MODE" = "--interactive" ]; then
 fi
 status=0
 timeout 75s "$@" >"$LOG" 2>&1 || status=$?
-if [ "$status" -ne 0 ] && [ "$status" -ne 124 ]; then cat "$LOG"; exit "$status"; fi
-for marker in "boot-pipeline: GRUB ready" "boot-pipeline: Kernel ready" "Memory protection: NX and supervisor write protect enabled" "Liam_OS x86_64 shell online" "Framebuffer terminal ready: 1" "Disposable storage smoke enabled: 0"; do
+if [ "$status" -ne 124 ]; then
+  echo "FAIL: live VM exited unexpectedly ($status)" >&2
+  cat "$LOG"; tail -100 "$WORK/qemu-debug.log" >&2; exit 1
+fi
+for marker in "boot-pipeline: GRUB ready" "boot-pipeline: Kernel ready" "Memory protection: NX and supervisor write protect enabled" "Boot paging activation ready: 1" "Liam_OS x86_64 shell online" "Framebuffer terminal ready: 1" "USB HID xHCI MMIO mapped: 1" "Storage AHCI MMIO mapped: 1" "Storage NVMe MMIO mapped: 1" "Disposable storage smoke enabled: 0"; do
   if ! grep -F "$marker" "$LOG" >/dev/null; then
     echo "Missing USB marker: $marker" >&2
     cat "$LOG"

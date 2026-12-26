@@ -105,11 +105,6 @@ static u64 align_down_huge(u64 value)
     return value & ~X86_64_HUGE_PAGE_MASK;
 }
 
-static u64 align_up_huge(u64 value)
-{
-    return (value + X86_64_HUGE_PAGE_MASK) & ~X86_64_HUGE_PAGE_MASK;
-}
-
 static u32 count_present_entries(const u64 *table)
 {
     u32 count = 0U;
@@ -482,7 +477,6 @@ void x86_64_paging_builder_init(struct x86_64_paging_builder_state *state,
     u32 framebuffer_pd_index = pd_index_for(X86_64_FRAMEBUFFER_VIRTUAL_BASE);
     u32 ahci_pml4_index = pml4_index_for(X86_64_AHCI_MMIO_VIRTUAL_BASE);
     u32 ahci_pdpt_index = pdpt_index_for(X86_64_AHCI_MMIO_VIRTUAL_BASE);
-    u32 ahci_pd_index = pd_index_for(X86_64_AHCI_MMIO_VIRTUAL_BASE);
     if (state->framebuffer_requested != 0U) {
         u64 framebuffer_offset = boot_info->framebuffer_addr & X86_64_HUGE_PAGE_MASK;
         u64 framebuffer_bytes = ((u64)boot_info->framebuffer_pitch * (u64)boot_info->framebuffer_height) +
@@ -504,59 +498,27 @@ void x86_64_paging_builder_init(struct x86_64_paging_builder_state *state,
         }
     }
 
-    state->ahci_mmio_requested =
-        ((storage_hw != (const struct x86_64_storage_hw_state *)0) &&
-         ((storage_hw->ahci_mmio_bar_ready != 0U) ||
-          (storage_hw->nvme_mmio_bar_ready != 0U))) ? 1U : 0U;
     state->ahci_mmio_virtual_base = X86_64_AHCI_MMIO_VIRTUAL_BASE;
-    if (state->ahci_mmio_requested != 0U) {
-        u64 mmio_low = 0ULL;
-        u64 mmio_high = 0ULL;
-
-        if (storage_hw->ahci_mmio_bar_ready != 0U) {
-            mmio_low = storage_hw->ahci_mmio_base;
-            mmio_high = storage_hw->ahci_mmio_base + X86_64_PAGE_SIZE;
+    if (storage_hw != (const struct x86_64_storage_hw_state *)0) {
+        const u64 bars[X86_64_MMIO_SLOT_COUNT] = {
+            storage_hw->ahci_mmio_bar_ready ? storage_hw->ahci_mmio_base : 0ULL,
+            storage_hw->nvme_mmio_bar_ready ? storage_hw->nvme_mmio_base : 0ULL,
+            storage_hw->xhci_mmio_bar_ready ? storage_hw->xhci_mmio_base : 0ULL,
+            storage_hw->e1000_mmio_base, storage_hw->hda_mmio_base
+        };
+        for (u32 device = 0; device < X86_64_MMIO_SLOT_COUNT; ++device) {
+            if (!bars[device]) continue;
+            state->ahci_mmio_requested = 1U;
+            state->ahci_mmio_huge_pages += x86_64_mmio_map_slot(&state->mmio_slots[device],
+                builder_ahci_pd, device, bars[device]);
         }
-
-        if (storage_hw->nvme_mmio_bar_ready != 0U) {
-            u64 nvme_end = storage_hw->nvme_mmio_base + X86_64_PAGE_SIZE;
-            if ((mmio_low == 0ULL) || (storage_hw->nvme_mmio_base < mmio_low)) {
-                mmio_low = storage_hw->nvme_mmio_base;
-            }
-            if (nvme_end > mmio_high) {
-                mmio_high = nvme_end;
-            }
-        }
-
-        if (storage_hw->xhci_mmio_bar_ready != 0U) {
-            u64 xhci_end = storage_hw->xhci_mmio_base + X86_64_PAGE_SIZE;
-            if ((mmio_low == 0ULL) || (storage_hw->xhci_mmio_base < mmio_low)) {
-                mmio_low = storage_hw->xhci_mmio_base;
-            }
-            if (xhci_end > mmio_high) {
-                mmio_high = xhci_end;
-            }
-        }
-
-        state->ahci_mmio_physical_base = align_down_huge(mmio_low);
-        state->ahci_mmio_bytes = align_up_huge(mmio_high) - state->ahci_mmio_physical_base;
-        state->ahci_mmio_virtual_address =
-            (storage_hw->ahci_mmio_bar_ready != 0U) ?
-            (X86_64_AHCI_MMIO_VIRTUAL_BASE +
-             (storage_hw->ahci_mmio_base - state->ahci_mmio_physical_base)) :
-            X86_64_AHCI_MMIO_VIRTUAL_BASE;
-
-        u32 ahci_huge_pages = huge_page_count_for(state->ahci_mmio_bytes);
-        state->ahci_mmio_huge_pages = ahci_huge_pages;
-
-        if (huge_mapping_fits(ahci_pd_index, ahci_huge_pages) != 0U) {
+        if (state->ahci_mmio_huge_pages) {
             builder_ahci_pdpt[ahci_pdpt_index] = ((u64)builder_ahci_pd) | X86_64_TABLE_FLAGS;
-            for (u32 i = 0; i < ahci_huge_pages; ++i) {
-                builder_ahci_pd[ahci_pd_index + i] =
-                    (state->ahci_mmio_physical_base + ((u64)i * X86_64_HUGE_PAGE_SIZE)) |
-                    X86_64_HUGE_PAGE_FLAGS;
-            }
         }
+        const struct x86_64_mmio_slot *ahci = &state->mmio_slots[X86_64_MMIO_AHCI];
+        state->ahci_mmio_physical_base = ahci->physical;
+        state->ahci_mmio_virtual_address = ahci->virtual;
+        state->ahci_mmio_bytes = (u64)ahci->pages * X86_64_HUGE_PAGE_SIZE;
     }
 
     u32 kernel_pages = align_page_count(layout->kernel_size_bytes);
@@ -626,12 +588,11 @@ void x86_64_paging_builder_init(struct x86_64_paging_builder_state *state,
     state->framebuffer_mapped =
         ((state->framebuffer_requested == 0U) || (state->framebuffer_entry_ok != 0U)) ? 1U : 0U;
     state->ahci_mmio_entry_ok =
-        ((state->ahci_mmio_requested != 0U) &&
+        ((state->ahci_mmio_huge_pages != 0U) &&
          ((builder_pml4[ahci_pml4_index] & X86_64_PAGE_PRESENT) != 0ULL) &&
-         ((builder_ahci_pdpt[ahci_pdpt_index] & X86_64_PAGE_PRESENT) != 0ULL) &&
-         ((builder_ahci_pd[ahci_pd_index] & X86_64_PAGE_PRESENT) != 0ULL)) ? 1U : 0U;
+         ((builder_ahci_pdpt[ahci_pdpt_index] & X86_64_PAGE_PRESENT) != 0ULL)) ? 1U : 0U;
     state->ahci_mmio_mapped =
-        ((state->ahci_mmio_requested == 0U) || (state->ahci_mmio_entry_ok != 0U)) ? 1U : 0U;
+        ((state->ahci_mmio_requested == 0U) || state->ahci_mmio_entry_ok) ? 1U : 0U;
     state->kernel_entry_ok =
         (((builder_pml4[plan->kernel_pml4_index] & X86_64_PAGE_PRESENT) != 0ULL) &&
          ((builder_kernel_pdpt[kernel_pdpt_index] & X86_64_PAGE_PRESENT) != 0ULL) &&
@@ -679,7 +640,6 @@ void x86_64_paging_builder_init(struct x86_64_paging_builder_state *state,
          (state->identity_entry_ok != 0U) &&
          (state->direct_map_entry_ok != 0U) &&
          (state->framebuffer_mapped != 0U) &&
-         (state->ahci_mmio_mapped != 0U) &&
          (state->kernel_entry_ok != 0U) &&
          (state->user_mapping_ok != 0U) &&
          (state->tables_aligned != 0U)) ? 1U : 0U;

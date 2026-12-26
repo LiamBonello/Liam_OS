@@ -4,22 +4,10 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CORE="$ROOT/core"
 ISO="$CORE/build/x86_64/liam_os_x86_64.iso"
-LOG="${TMPDIR:-/tmp}/liam_os_x86_64_uefi.log"
-
-find_ovmf_code() {
-  for path in \
-    /usr/share/OVMF/OVMF_CODE_4M.fd \
-    /usr/share/OVMF/OVMF_CODE.fd \
-    /usr/share/ovmf/OVMF.fd \
-    /usr/share/qemu/OVMF.fd
-  do
-    if [ -f "$path" ]; then
-      printf '%s\n' "$path"
-      return 0
-    fi
-  done
-  return 1
-}
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/liam-uefi.XXXXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+trap 'exit 1' INT TERM
+LOG="$WORK/serial.log"
 
 require_marker() {
   marker="$1"
@@ -46,11 +34,8 @@ if ! xorriso -indev "$ISO" -report_el_torito plain 2>/dev/null | grep -F "UEFI" 
   exit 1
 fi
 
-OVMF_CODE="$(find_ovmf_code || true)"
-if [ -z "$OVMF_CODE" ]; then
-  printf '%s\n' "Missing OVMF firmware for QEMU UEFI validation"
-  exit 1
-fi
+. "$ROOT/scripts/ovmf-pair.sh"
+prepare_ovmf_pair "$WORK"
 
 printf 'Running x86_64 UEFI QEMU smoke test with %s...\n' "$OVMF_CODE"
 printf 'UEFI log: %s\n' "$LOG"
@@ -60,7 +45,8 @@ timeout 60s qemu-system-x86_64 \
   -display none \
   -monitor none \
   -serial stdio \
-  -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
+  -drive if=pflash,unit=0,format=raw,readonly=on,file="$OVMF_CODE" \
+  -drive if=pflash,unit=1,format=raw,file="$OVMF_VARS" \
   -cdrom "$ISO" >"$LOG" 2>&1
 status=$?
 set -e

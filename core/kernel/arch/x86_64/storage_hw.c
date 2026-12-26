@@ -298,19 +298,6 @@ static void clear_page(u64 page)
     }
 }
 
-static u32 mmio_in_builder_window(const struct x86_64_paging_builder_state *builder,
-                                  u64 physical_address)
-{
-    u64 window_end = builder->ahci_mmio_physical_base + builder->ahci_mmio_bytes;
-    return ((builder->ahci_mmio_entry_ok != 0U) &&
-            (builder->ahci_mmio_physical_base != 0ULL) &&
-            (builder->ahci_mmio_bytes != 0ULL) &&
-            (physical_address >= builder->ahci_mmio_physical_base) &&
-            (physical_address < window_end))
-               ? 1U
-               : 0U;
-}
-
 static u8 mmio_read8(u64 mmio_base, u32 register_offset)
 {
     volatile const u8 *register8 = (volatile const u8 *)(mmio_base + (u64)register_offset);
@@ -478,7 +465,7 @@ static void audio_scan_pci(void)
                 audio_state.interrupt_pin = (interrupt_reg >> 8U) & 0xFFU;
                 if (audio_state.bar0_memory != 0U)
                 {
-                    audio_state.mmio_base = (u64)(bar0 & X86_64_PCI_BAR_MEM_MASK);
+                    audio_state.mmio_base = nvme_bar_base(bar0, pci_read32(bus, device, function, 0x14U));
                     audio_state.mmio_bar_ready = (audio_state.mmio_base != 0ULL) ? 1U : 0U;
                 }
             }
@@ -1198,18 +1185,14 @@ static void audio_initialize_hda_command_engine(void)
 
 static void audio_apply_mapping_and_report(const struct x86_64_paging_builder_state *builder)
 {
-    audio_scan_pci();
-
-    if ((builder != 0) &&
-        (audio_state.mmio_bar_ready != 0U) &&
-        (mmio_in_builder_window(builder, audio_state.mmio_base) != 0U))
-    {
-        audio_state.mmio_virtual_address =
-            builder->ahci_mmio_virtual_base +
-            (audio_state.mmio_base - builder->ahci_mmio_physical_base);
-        audio_state.mmio_mapped = 1U;
-        audio_read_hda_registers();
-        audio_initialize_hda_command_engine();
+    if (builder && builder->builder_ok && audio_state.mmio_bar_ready) {
+        audio_state.mmio_virtual_address = x86_64_mmio_slot_address(
+            &builder->mmio_slots[X86_64_MMIO_HDA], audio_state.mmio_base);
+        if (audio_state.mmio_virtual_address) {
+            audio_state.mmio_mapped = 1U;
+            audio_read_hda_registers();
+            audio_initialize_hda_command_engine();
+        }
     }
 
     x86_64_serial_write_line("x86_64 audio foundation online");
@@ -1396,6 +1379,8 @@ void x86_64_storage_hw_init(struct x86_64_storage_hw_state *state,
     state->xhci_bar0_64bit = 0U;
     state->xhci_mmio_base = 0ULL;
     state->xhci_mmio_bar_ready = 0U;
+    state->e1000_mmio_base = 0ULL;
+    state->hda_mmio_base = 0ULL;
 
     if (pci_state == 0)
     {
@@ -1451,6 +1436,9 @@ void x86_64_storage_hw_init(struct x86_64_storage_hw_state *state,
              (state->xhci_mmio_base != 0ULL)) ? 1U : 0U;
     }
 
+    state->e1000_mmio_base = pci_state->network_mmio_ready ? (u64)pci_state->network_bar0_base : 0ULL;
+    audio_scan_pci();
+    state->hda_mmio_base = audio_state.mmio_bar_ready ? audio_state.mmio_base : 0ULL;
     state->initialized = 1U;
     x86_64_storage_hw_publish_state(state);
 }
@@ -1463,23 +1451,17 @@ void x86_64_storage_hw_apply_ahci_mapping(struct x86_64_storage_hw_state *state,
         return;
     }
 
-    if ((state->ahci_mmio_bar_ready != 0U) &&
-        (mmio_in_builder_window(builder, state->ahci_mmio_base) != 0U))
-    {
-        state->ahci_mmio_virtual_address =
-            builder->ahci_mmio_virtual_base +
-            (state->ahci_mmio_base - builder->ahci_mmio_physical_base);
-        state->ahci_mmio_mapped = 1U;
+    if (!builder->builder_ok) return;
+    if (state->ahci_mmio_bar_ready) {
+        state->ahci_mmio_virtual_address = x86_64_mmio_slot_address(
+            &builder->mmio_slots[X86_64_MMIO_AHCI], state->ahci_mmio_base);
+        state->ahci_mmio_mapped = state->ahci_mmio_virtual_address != 0ULL;
     }
-
-    if ((state->nvme_mmio_bar_ready != 0U) &&
-        (mmio_in_builder_window(builder, state->nvme_mmio_base) != 0U))
-    {
-        state->nvme_mmio_virtual_address =
-            builder->ahci_mmio_virtual_base +
-            (state->nvme_mmio_base - builder->ahci_mmio_physical_base);
-        state->nvme_mmio_mapped = 1U;
-        read_nvme_registers(state);
+    if (state->nvme_mmio_bar_ready) {
+        state->nvme_mmio_virtual_address = x86_64_mmio_slot_address(
+            &builder->mmio_slots[X86_64_MMIO_NVME], state->nvme_mmio_base);
+        state->nvme_mmio_mapped = state->nvme_mmio_virtual_address != 0ULL;
+        if (state->nvme_mmio_mapped) read_nvme_registers(state);
     }
 
     x86_64_pci_apply_e1000_mmio_mapping(builder);

@@ -70,6 +70,7 @@
 ./core/kernel/arch/x86_64/liamfs.h
 ./core/kernel/arch/x86_64/memory_layout.c
 ./core/kernel/arch/x86_64/memory_layout.h
+./core/kernel/arch/x86_64/mmio_layout.h
 ./core/kernel/arch/x86_64/nvme.c
 ./core/kernel/arch/x86_64/nvme.h
 ./core/kernel/arch/x86_64/paging.c
@@ -227,6 +228,7 @@
 ./scripts/check-x86_64.sh
 ./scripts/install-x86_64-to-disk-image.sh
 ./scripts/liam-update-lab.py
+./scripts/ovmf-pair.sh
 ./scripts/package-source.sh
 ./scripts/print-x86_64-hardware-profile.sh
 ./tests/display_safety.c
