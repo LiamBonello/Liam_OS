@@ -219,6 +219,7 @@
 ./scripts/check-memory-safety-host.sh
 ./scripts/check-production-readiness.sh
 ./scripts/check-storage-safety-host.sh
+./scripts/check-vm-diagnostics.py
 ./scripts/check-x86_64-disk-safety.sh
 ./scripts/check-x86_64-installed-disk.sh
 ./scripts/check-x86_64-installer.sh
@@ -239,3 +240,4 @@
 ./tests/storage_geometry.c
 ./tests/storage_safety.c
 ./tests/update_lab.py
+./tests/vm_diagnostics.py
