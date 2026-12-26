@@ -1,6 +1,7 @@
 #include "boot_info.h"
 #include "console.h"
 #include "idt.h"
+#include "ps2_keyboard.h"
 #include "user_mode.h"
 #include "userland.h"
 
@@ -76,6 +77,7 @@ static u32 irq_self_test_active;
 static volatile u32 timer_ticks;
 static struct x86_64_timer_state timer_state;
 static struct x86_64_keyboard_state keyboard_state;
+static u32 keyboard_controller_ready;
 static struct x86_64_mouse_state mouse_state;
 static char keyboard_buffer[X86_64_KEYBOARD_BUFFER_CAPACITY];
 static u8 mouse_packet[X86_64_MOUSE_PACKET_SIZE];
@@ -219,6 +221,10 @@ static void io_wait(void)
 {
     outb(0x80U, 0U);
 }
+
+static const struct x86_64_ps2_keyboard_io keyboard_io = {
+    inb, outb, io_wait
+};
 
 static u64 read_cr2(void)
 {
@@ -528,9 +534,10 @@ static u8 keyboard_translate_scancode(u8 scancode)
     return scancode_ascii_map[scancode];
 }
 
-static void report_keyboard_input(u8 scancode, u8 ascii)
+static void report_keyboard_input(u8 scancode, u8 ascii, u32 from_irq)
 {
-    x86_64_serial_write_line("x86_64 keyboard IRQ received");
+    x86_64_serial_write_line(from_irq ? "x86_64 keyboard IRQ received" :
+                                       "x86_64 keyboard polled scancode received");
     x86_64_serial_write_hex32("Keyboard scancode: 0x", scancode);
     x86_64_serial_write_u32("Keyboard ascii: ", ascii);
     x86_64_serial_write_u32("Keyboard scancodes seen: ", keyboard_state.scancodes_seen);
@@ -538,13 +545,8 @@ static void report_keyboard_input(u8 scancode, u8 ascii)
     x86_64_serial_write_u32("Keyboard buffered chars: ", keyboard_state.buffered_chars);
 }
 
-static u32 keyboard_handle_irq(u64 vector)
+static u32 keyboard_accept_scancode(u8 scancode, u32 from_irq)
 {
-    if (vector != X86_64_IRQ_KEYBOARD_VECTOR) {
-        return 0U;
-    }
-
-    u8 scancode = inb(X86_64_KEYBOARD_DATA_PORT);
     keyboard_state.scancodes_seen += 1U;
     keyboard_state.last_scancode = scancode;
 
@@ -582,9 +584,22 @@ static u32 keyboard_handle_irq(u64 vector)
     if (ascii != 0U) {
         keyboard_state.translated_chars_seen += 1U;
         keyboard_buffer_push(ascii);
-        report_keyboard_input(scancode, ascii);
+        report_keyboard_input(scancode, ascii, from_irq);
     }
 
+    return 1U;
+}
+
+static u32 keyboard_handle_irq(u64 vector)
+{
+    if (vector != X86_64_IRQ_KEYBOARD_VECTOR) return 0U;
+    u8 scancode;
+    /* A pending IRQ can be stale after a polling read; AUX bytes belong to
+     * the mouse handler and must never enter the keyboard decoder. */
+    if (keyboard_controller_ready &&
+        x86_64_ps2_keyboard_read_scancode(&keyboard_io, &scancode)) {
+        keyboard_accept_scancode(scancode, 1U);
+    }
     return 1U;
 }
 
@@ -844,10 +859,17 @@ void x86_64_keyboard_initialize(void)
     keyboard_state.keyboard_ok = 0U;
     keyboard_buffer_reset();
 
-    unmask_irq1();
-    keyboard_state.keyboard_ok = ((keyboard_state.initialized != 0U) &&
+    /* IDT initialization starts with IRQ1/IRQ12 masked. Do not rely on
+     * firmware having enabled the i8042 port or selected a scan code set. */
+    keyboard_controller_ready = x86_64_ps2_keyboard_start(&keyboard_io);
+    keyboard_state.irq1_unmasked = 0U;
+    if (keyboard_controller_ready) {
+        unmask_irq1();
+    }
+    keyboard_state.keyboard_ok = ((keyboard_controller_ready != 0U) &&
                                   (keyboard_state.irq1_unmasked != 0U) &&
                                   (timer_state.interrupts_enabled_after != 0U)) ? 1U : 0U;
+    x86_64_serial_write_u32("PS2 keyboard controller initialized: ", keyboard_controller_ready);
 }
 
 void x86_64_keyboard_get_state(struct x86_64_keyboard_state *state)
@@ -1130,6 +1152,18 @@ u64 x86_64_keyboard_read(char *buffer, u64 size)
         return 0ULL;
     }
 
+    /* On physical machines legacy IRQ1 delivery can differ from QEMU.
+     * Drain only keyboard bytes while excluding the IRQ handler, then
+     * consume the shared ring. No waiting and no auxiliary-byte stealing. */
+    u64 flags = read_rflags();
+    __asm__ volatile ("cli" ::: "memory");
+    if (keyboard_controller_ready) {
+        for (u32 i = 0U; i < 16U; ++i) {
+            u8 scancode;
+            if (!x86_64_ps2_keyboard_read_scancode(&keyboard_io, &scancode)) break;
+            keyboard_accept_scancode(scancode, 0U);
+        }
+    }
     keyboard_state.read_calls += 1U;
 
     u64 bytes = 0ULL;
@@ -1142,6 +1176,7 @@ u64 x86_64_keyboard_read(char *buffer, u64 size)
 
     keyboard_state.buffered_chars = keyboard_buffer_count;
     keyboard_state.bytes_read += (u32)bytes;
+    if ((flags & X86_64_RFLAGS_INTERRUPT_ENABLE) != 0ULL) enable_interrupts();
     return bytes;
 }
 

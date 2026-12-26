@@ -981,6 +981,17 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
        are needed for actual interactive USB and installed read-only boots. */
     u32 terminal_ready = !disposable_smoke && x86_64_fb_terminal_init(&framebuffer_state);
     x86_64_serial_write_u32("Framebuffer terminal ready: ", terminal_ready);
+    if (terminal_ready) {
+        struct x86_64_keyboard_state keyboard;
+        x86_64_keyboard_get_state(&keyboard);
+        const char setup_ok[] = "PS/2 keyboard setup: ready (test input)\n";
+        const char setup_failed[] = "PS/2 keyboard setup: incomplete\n";
+        if (keyboard.keyboard_ok != 0U) {
+            x86_64_fb_terminal_write(setup_ok, sizeof(setup_ok) - 1U);
+        } else {
+            x86_64_fb_terminal_write(setup_failed, sizeof(setup_failed) - 1U);
+        }
+    }
     x86_64_user_mode_start_init(&user_mode_state, &paging_builder, 1U);
 
     x86_64_console_write_at("Liam_OS x86_64 kernel diagnostics", 0, 0);

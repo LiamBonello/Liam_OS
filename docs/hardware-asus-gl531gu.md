@@ -80,3 +80,20 @@ terminal and byte-identical writable attached SATA/NVMe sentinel images before u
 it. It does NOT certify persistent installation or update support. The installed-boot
 whole-disk integrity gate remains strict; previous traces showed writes to the EFI
 partition before native kernel readiness, requiring separate investigation.
+
+## Second physical USB test (26 December 2026)
+
+The experimental live image reached the visible `Liam_OS x86_64 shell online`
+and `boot-pipeline: init ready` prompt on the laptop, but the built-in keyboard
+was unresponsive. Windows Device Manager reports a PC/AT Enhanced PS/2
+Keyboard (101/102-Key), a HID Keyboard Device and ASUS Number Pad.
+The previous driver relied on firmware leaving the first i8042 channel
+enabled; its readiness only reflected interrupt-mask state. The targeted
+candidate explicitly configures the PS/2 controller, acknowledges scan-set
+selection and enables scanning, with bounded keyboard-only polling as a
+fallback for legacy IRQ delivery differences. The live USB gate now requires
+a real QEMU PS/2 keystroke sequence to execute a shell command without serial
+input, in addition to the existing storage sentinels and checksums. Physical
+keyboard functionality still requires a repeat test on the laptop. Native
+USB HID input, touchpad support, physical disk installation and native OTA
+remain separate work.

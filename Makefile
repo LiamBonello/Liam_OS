@@ -1,4 +1,4 @@
-.PHONY: all core core-debug run run-debug check check-tools check-x86_64 check-storage-safety-host check-memory-safety-host check-installer-safety-host check-gpt-safety-host check-update-safety-host check-display-safety-host x86_64-update-candidate check-x86_64-update-candidate check-x86_64-usb check-x86_64-disk-safety check-x86_64-uefi check-x86_64-installed-disk check-x86_64-installer production-check hardware-profile x86_64-info x86_64-check-tools x86_64-iso-check-tools x86_64-kernel x86_64-iso x86_64-usb-image x86_64-installed-image x86_64-release x86_64-run legacy-i386 legacy-i386-debug legacy-i386-run clean manifest dist structure
+.PHONY: all core core-debug run run-debug check check-tools check-x86_64 check-storage-safety-host check-memory-safety-host check-installer-safety-host check-gpt-safety-host check-update-safety-host check-display-safety-host check-keyboard-safety-host x86_64-update-candidate check-x86_64-update-candidate check-x86_64-usb check-x86_64-disk-safety check-x86_64-uefi check-x86_64-installed-disk check-x86_64-installer production-check hardware-profile x86_64-info x86_64-check-tools x86_64-iso-check-tools x86_64-kernel x86_64-iso x86_64-usb-image x86_64-installed-image x86_64-release x86_64-run legacy-i386 legacy-i386-debug legacy-i386-run clean manifest dist structure
 
 all: x86_64-iso
 
@@ -11,7 +11,7 @@ run: x86_64-run
 
 run-debug: x86_64-run
 
-check: check-storage-safety-host check-memory-safety-host check-installer-safety-host check-gpt-safety-host check-update-safety-host check-display-safety-host check-x86_64
+check: check-storage-safety-host check-memory-safety-host check-installer-safety-host check-gpt-safety-host check-update-safety-host check-display-safety-host check-keyboard-safety-host check-x86_64
 
 check-storage-safety-host:
 	./scripts/check-storage-safety-host.sh
@@ -27,6 +27,9 @@ check-gpt-safety-host:
 
 check-display-safety-host:
 	./scripts/check-display-safety-host.sh
+
+check-keyboard-safety-host:
+	./scripts/check-keyboard-safety-host.sh
 
 check-update-safety-host:
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/update_lab.py

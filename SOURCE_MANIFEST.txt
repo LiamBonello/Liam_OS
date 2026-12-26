@@ -87,6 +87,8 @@
 ./core/kernel/arch/x86_64/pmm_plan.h
 ./core/kernel/arch/x86_64/process.c
 ./core/kernel/arch/x86_64/process.h
+./core/kernel/arch/x86_64/ps2_keyboard.c
+./core/kernel/arch/x86_64/ps2_keyboard.h
 ./core/kernel/arch/x86_64/root_volume.c
 ./core/kernel/arch/x86_64/root_volume.h
 ./core/kernel/arch/x86_64/runtime.c
@@ -216,6 +218,8 @@
 ./scripts/check-gpt-image.sh
 ./scripts/check-gpt-safety-host.sh
 ./scripts/check-installer-safety-host.sh
+./scripts/check-keyboard-safety-host.sh
+./scripts/check-live-keyboard.py
 ./scripts/check-memory-safety-host.sh
 ./scripts/check-production-readiness.sh
 ./scripts/check-storage-safety-host.sh
@@ -237,6 +241,7 @@
 ./tests/gpt_image_fixture.py
 ./tests/gpt_safety.c
 ./tests/memory_safety.c
+./tests/ps2_keyboard.c
 ./tests/storage_geometry.c
 ./tests/storage_safety.c
 ./tests/update_lab.py

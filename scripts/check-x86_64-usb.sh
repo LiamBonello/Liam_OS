@@ -9,6 +9,7 @@ trap 'rm -rf "$WORK"' EXIT
 trap 'exit 1' INT TERM
 LOG="$WORK/serial.log"
 test -f "$IMAGE" && test ! -L "$IMAGE"
+"$ROOT/scripts/check-keyboard-safety-host.sh"
 "$ROOT/scripts/check-gpt-image.sh" "$IMAGE"
 . "$ROOT/scripts/ovmf-pair.sh"
 prepare_ovmf_pair "$WORK"
@@ -23,7 +24,7 @@ for disk in sata nvme; do
   cp "$WORK/$disk.img" "$WORK/$disk.before"
 done
 set -- qemu-system-x86_64 \
-  -m 2048 -display none -monitor none -serial stdio -no-reboot \
+  -m 2048 -display none -monitor none -no-reboot \
   -d cpu_reset,guest_errors -D "$WORK/qemu-debug.log" \
   -drive if=pflash,unit=0,format=raw,readonly=on,file="$OVMF_CODE" \
   -drive if=pflash,unit=1,format=raw,file="$OVMF_VARS" \
@@ -36,16 +37,25 @@ set -- qemu-system-x86_64 \
   -drive if=none,id=sentinelnvme,file="$WORK/nvme.img",format=raw \
   -device nvme,drive=sentinelnvme,serial=liam-live-sentinel
 if [ "$MODE" = "--interactive" ]; then
-  "$@"
+  "$@" -serial stdio
   exit $?
 fi
+# File-only serial output ensures keyboard input cannot be faked by sending
+# the command over the serial port. QMP injects actual PC keyboard events.
+timeout 75s "$@" -serial "file:$LOG" -qmp "unix:$WORK/qmp.sock,server=on,wait=off" \
+  >"$WORK/qemu.log" 2>&1 &
+vm_pid=$!
+trap 'if [ -n "${vm_pid:-}" ]; then kill "$vm_pid" 2>/dev/null || true; wait "$vm_pid" 2>/dev/null || true; fi; rm -rf "$WORK"' EXIT
+keyboard_status=0
+python3 "$ROOT/scripts/check-live-keyboard.py" "$WORK/qmp.sock" "$LOG" || keyboard_status=$?
 status=0
-timeout 75s "$@" >"$LOG" 2>&1 || status=$?
+wait "$vm_pid" || status=$?
+vm_pid=
 if [ "$status" -ne 124 ]; then
   echo "FAIL: live VM exited unexpectedly ($status)" >&2
-  cat "$LOG"; tail -100 "$WORK/qemu-debug.log" >&2; exit 1
+  cat "$WORK/qemu.log" "$LOG" >&2; tail -100 "$WORK/qemu-debug.log" >&2; exit 1
 fi
-for marker in "boot-pipeline: GRUB ready" "boot-pipeline: Kernel ready" "Memory protection: NX and supervisor write protect enabled" "Boot paging activation ready: 1" "Liam_OS x86_64 shell online" "Framebuffer terminal ready: 1" "USB HID xHCI MMIO mapped: 1" "Storage AHCI MMIO mapped: 1" "Storage NVMe MMIO mapped: 1" "Disposable storage smoke enabled: 0"; do
+for marker in "boot-pipeline: GRUB ready" "boot-pipeline: Kernel ready" "Memory protection: NX and supervisor write protect enabled" "Boot paging activation ready: 1" "Liam_OS x86_64 shell online" "Framebuffer terminal ready: 1" "PS2 keyboard controller initialized: 1" "USB HID xHCI MMIO mapped: 1" "Storage AHCI MMIO mapped: 1" "Storage NVMe MMIO mapped: 1" "Disposable storage smoke enabled: 0"; do
   if ! grep -F "$marker" "$LOG" >/dev/null; then
     echo "Missing USB marker: $marker" >&2
     cat "$LOG"
@@ -55,4 +65,9 @@ done
 for disk in sata nvme; do
   cmp -s "$WORK/$disk.img" "$WORK/$disk.before" || { echo "FAIL: live USB modified $disk"; exit 1; }
 done
-echo "x86_64 raw UEFI USB boot, framebuffer terminal and attached-disk integrity passed (2 GiB VM)"
+if [ "$keyboard_status" -ne 0 ]; then
+  echo "FAIL: live VM did not execute an emulated PS/2 keyboard command" >&2
+  cat "$WORK/qemu.log" "$LOG" >&2
+  exit 1
+fi
+echo "x86_64 raw UEFI USB boot, framebuffer terminal, PS/2 keyboard and attached-disk integrity passed (2 GiB VM)"
