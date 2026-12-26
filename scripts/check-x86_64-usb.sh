@@ -55,7 +55,7 @@ if [ "$status" -ne 124 ]; then
   echo "FAIL: live VM exited unexpectedly ($status)" >&2
   cat "$WORK/qemu.log" "$LOG" >&2; tail -100 "$WORK/qemu-debug.log" >&2; exit 1
 fi
-for marker in "boot-pipeline: GRUB ready" "boot-pipeline: Kernel ready" "Memory protection: NX and supervisor write protect enabled" "Boot paging activation ready: 1" "Liam_OS x86_64 shell online" "Framebuffer terminal ready: 1" "PS2 keyboard controller initialized: 1" "USB HID xHCI MMIO mapped: 1" "Storage AHCI MMIO mapped: 1" "Storage NVMe MMIO mapped: 1" "Disposable storage smoke enabled: 0"; do
+for marker in "boot-pipeline: GRUB ready" "boot-pipeline: Kernel ready" "Memory protection: NX and supervisor write protect enabled" "Boot paging activation ready: 1" "Liam_OS x86_64 shell online" "Framebuffer terminal ready: 1" "PS2 keyboard controller initialized: 1" "PS/2 setup: ready" "PIC masks=" "Stdin polling active without IRQ wakeups" "USB HID xHCI MMIO mapped: 1" "Storage AHCI MMIO mapped: 1" "Storage NVMe MMIO mapped: 1" "Disposable storage smoke enabled: 0"; do
   if ! grep -F "$marker" "$LOG" >/dev/null; then
     echo "Missing USB marker: $marker" >&2
     cat "$LOG"

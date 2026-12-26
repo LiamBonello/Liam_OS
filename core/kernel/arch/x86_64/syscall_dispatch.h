@@ -184,14 +184,14 @@ static inline u64 x86_64_syscall_read_stdin_blocking(struct x86_64_syscall_dispa
 
     u64 bytes = x86_64_syscall_read_stdin(buffer, size);
     while (bytes == 0ULL) {
+        if ((state->blocking_read_spins & 0x3FFFU) == 0U) {
+            x86_64_input_diagnostics_refresh();
+        }
         state->blocking_read_spins += 1U;
-        /* Syscall entry enables interrupts. The PIT also wakes the CPU to
-         * poll serial input, so an idle shell need not busy-spin. */
-        u64 flags;
-        __asm__ volatile ("pushfq; popq %0" : "=r"(flags));
-        if ((flags & 0x200ULL) != 0ULL) {
-            __asm__ volatile ("hlt" ::: "memory");
-        } else {
+        /* IF alone says nothing about PIC delivery. Keep polling stdin even
+         * when neither IRQ1 nor PIT IRQ0 can wake the CPU. Space out port I/O
+         * and leave the syscall's interrupt state intact between reads. */
+        for (u32 delay = 0U; delay < 256U; ++delay) {
             __asm__ volatile ("pause" ::: "memory");
         }
         bytes = x86_64_syscall_read_stdin(buffer, size);

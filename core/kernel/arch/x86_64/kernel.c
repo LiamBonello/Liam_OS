@@ -25,6 +25,8 @@
 #include "tss.h"
 #include "user_mode.h"
 
+#define X86_64_MSR_APIC_BASE 0x1BU
+
 static void report_ahci_state(const struct x86_64_ahci_state *state)
 {
     x86_64_serial_write_line("x86_64 AHCI probe online");
@@ -981,16 +983,9 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
        are needed for actual interactive USB and installed read-only boots. */
     u32 terminal_ready = !disposable_smoke && x86_64_fb_terminal_init(&framebuffer_state);
     x86_64_serial_write_u32("Framebuffer terminal ready: ", terminal_ready);
-    if (terminal_ready) {
-        struct x86_64_keyboard_state keyboard;
-        x86_64_keyboard_get_state(&keyboard);
-        const char setup_ok[] = "PS/2 keyboard setup: ready (test input)\n";
-        const char setup_failed[] = "PS/2 keyboard setup: incomplete\n";
-        if (keyboard.keyboard_ok != 0U) {
-            x86_64_fb_terminal_write(setup_ok, sizeof(setup_ok) - 1U);
-        } else {
-            x86_64_fb_terminal_write(setup_failed, sizeof(setup_failed) - 1U);
-        }
+    if (terminal_ready && !installed_root && context.boot_info.shell_interactive_requested) {
+        u64 apic_base = cpuid_state.has_apic ? x86_64_syscall_read_msr(X86_64_MSR_APIC_BASE) : 0ULL;
+        x86_64_input_diagnostics_start(apic_base);
     }
     x86_64_user_mode_start_init(&user_mode_state, &paging_builder, 1U);
 

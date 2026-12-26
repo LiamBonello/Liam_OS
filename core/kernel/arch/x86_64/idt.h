@@ -189,6 +189,8 @@ void x86_64_timer_wait_for_ticks(u32 ticks);
 void x86_64_timer_get_state(struct x86_64_timer_state *state);
 void x86_64_keyboard_initialize(void);
 void x86_64_keyboard_get_state(struct x86_64_keyboard_state *state);
+void x86_64_input_diagnostics_start(u64 apic_base);
+void x86_64_input_diagnostics_refresh(void);
 void x86_64_mouse_initialize(void);
 void x86_64_mouse_get_state(struct x86_64_mouse_state *state);
 u64 x86_64_keyboard_read(char *buffer, u64 size);

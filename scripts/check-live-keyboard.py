@@ -54,6 +54,50 @@ def execute(connection, stream, command, arguments=None):
             raise RuntimeError(f"unexpected QMP response: {response}")
 
 
+def send_version(connection, stream, deadline):
+    # Serial is output-only. Each QMP command presses and releases a PS/2 key.
+    for key in ["v", "e", "r", "s", "i", "o", "n", "ret"]:
+        if time.monotonic() >= deadline:
+            raise RuntimeError("keyboard injection deadline exceeded")
+        execute(connection, stream, "send-key", {
+            "keys": [{"type": "qcode", "data": key}],
+            "hold-time": 50,
+        })
+        time.sleep(0.15)
+
+
+def mask_legacy_irqs(connection, stream):
+    for port in (0x21, 0xA1):
+        execute(connection, stream, "human-monitor-command", {
+            "command-line": f"o/b {port:#x} 0xff",
+        })
+        if read_io_byte(connection, stream, port) != 0xff:
+            raise RuntimeError(f"failed to mask PIC port {port:#x}")
+
+
+def read_io_byte(connection, stream, port):
+    reply = execute(connection, stream, "human-monitor-command", {
+        "command-line": f"i/b {port:#x}",
+    }).strip()
+    prefix = f"portb[0x{port:04x}] = "
+    if not reply.startswith(prefix):
+        raise RuntimeError(f"could not read I/O port {port:#x}: {reply!r}")
+    return int(reply[len(prefix):], 16)
+
+
+def queue_aux_byte(connection, stream):
+    # D3 puts an AUX byte in the i8042 output buffer. 0x30 would type 'b'
+    # if sent to the keyboard decoder. Its mouse packet sync bit is clear.
+    execute(connection, stream, "stop")
+    try:
+        for command in ("o/b 0x64 0xd3", "o/b 0x60 0x30"):
+            execute(connection, stream, "human-monitor-command", {"command-line": command})
+        if (read_io_byte(connection, stream, 0x64) & 0x21) != 0x21:
+            raise RuntimeError("could not queue AUX output while the VM was stopped")
+    finally:
+        execute(connection, stream, "cont")
+
+
 def check_keyboard(qmp_path, log_path, timeout=60):
     deadline = time.monotonic() + timeout
     with connect_qmp(qmp_path, deadline) as connection:
@@ -62,19 +106,22 @@ def check_keyboard(qmp_path, log_path, timeout=60):
                 raise RuntimeError("missing QMP greeting")
             execute(connection, stream, "qmp_capabilities")
             offset = wait_for_log(log_path, b"boot-pipeline: init ready", deadline)
-            # No serial input is connected in this VM; each QMP command presses
-            # and releases one key on the default PC PS/2 keyboard.
-            for key in ["v", "e", "r", "s", "i", "o", "n", "ret"]:
-                if time.monotonic() >= deadline:
-                    raise RuntimeError("keyboard injection deadline exceeded")
-                execute(connection, stream, "send-key", {
-                    "keys": [{"type": "qcode", "data": key}],
-                    "hold-time": 50,
-                })
-                time.sleep(0.15)
-            # Detect the command's actual response, not an echo or boot marker.
+            send_version(connection, stream, deadline)
+            offset = wait_for_log(log_path, b"Liam_OS Core x86_64 ", deadline, offset)
+            print("PASS: live USB PS/2 keyboard delivered version command to shell", flush=True)
+
+            # Reproduce unavailable IRQ1 and PIT IRQ0 after the shell is ready.
+            # Read the masks back, then let stdin settle before sending a key.
+            mask_legacy_irqs(connection, stream)
+            time.sleep(0.25)
+            queue_aux_byte(connection, stream)
+            time.sleep(0.25)
+            if (read_io_byte(connection, stream, 0x64) & 0x21) == 0x21:
+                raise RuntimeError("unserviced AUX byte blocks the i8042 output buffer")
+            send_version(connection, stream, deadline)
+            wait_for_log(log_path, b"x86_64 keyboard polled scancode received", deadline, offset)
             wait_for_log(log_path, b"Liam_OS Core x86_64 ", deadline, offset)
-    print("PASS: live USB PS/2 keyboard delivered version command to shell")
+    print("PASS: live USB PS/2 keyboard delivered version with legacy IRQs masked")
 
 
 if __name__ == "__main__":

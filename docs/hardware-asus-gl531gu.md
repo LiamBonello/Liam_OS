@@ -97,3 +97,43 @@ input, in addition to the existing storage sentinels and checksums. Physical
 keyboard functionality still requires a repeat test on the laptop. Native
 USB HID input, touchpad support, physical disk installation and native OTA
 remain separate work.
+
+## Built-in keyboard investigation after `57c9586`
+
+The kernel remaps the 8259 PIC and unmasks IRQ0 and IRQ1. It relies on the
+interrupt route left by firmware and GRUB for delivery to the CPU. The PIT
+boot check waits for three actual IRQ0 ticks within a bounded loop. A failed
+check still allows the shell to start. The old blocking stdin syscall then
+polled i8042 once and executed `hlt` whenever IF was set. If both keyboard
+and timer delivery were unavailable, a scan code could sit in i8042 with
+the CPU halted. Setting IF alone does not establish a working interrupt route.
+ACPI also allows the APIC-mode PIT input to differ from its legacy IRQ number.
+[Intel APIC programming guide](https://cdrdv2-public.intel.com/835754/253668-sdm-vol-3a.pdf),
+[ACPI interrupt source overrides](https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#interrupt-source-override-structure).
+
+The original raw USB image executed `version` in QEMU with normal IRQ
+delivery and stalled when the test masked both PICs after boot. Blocking
+stdin now uses `pause` between polls, so input can advance with both PICs
+masked. This can keep one core busy while waiting for input. The USB gate
+exercises both paths with actual QEMU key events and file-only serial output.
+It also queues an AUX byte while the PICs are masked. The poll drains that
+byte through the mouse decoder so it cannot block later keyboard data.
+
+For a cold LIVE USB boot on the GL531GU, the screen shows the last PS/2
+initialization stage, the controller configuration byte (`CCB`) and last
+keyboard reply. `FF` is the diagnostic value for an unavailable sample. The
+readback verifies keyboard clock and translation before scanning starts.
+The PIC masks and local APIC mode show configuration at boot. The status
+row shows hexadecimal counters for delivered PIT ticks (`PIT`), IRQ1 entries
+(`IRQ1`), accepted scan codes (`SCAN`), polled scan codes (`POLL`), translated
+characters (`CHAR`) and keyboard reads (`READ`). `ST` shows i8042 port `0x64`.
+
+On the laptop, wait at the shell, type `version` with the built-in keyboard
+and press Enter. If input still fails, capture the boot lines and the status
+row before and after a keypress. A changing `READ` with a flat `PIT` confirms
+that polling continues without PIT delivery. `SCAN` and `CHAR` show whether
+bytes reach the decoder and become shell input. The measured interrupt route
+and the physical keypress result still require this laptop test.
+
+Use the LIVE USB hardware-test artifact only after both Production workflows
+succeed for the same commit, and verify its `SHA256SUMS` before writing the USB.

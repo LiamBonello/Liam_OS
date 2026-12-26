@@ -46,7 +46,7 @@ static const u8 glyphs[95][7] = {
 
 static struct x86_64_framebuffer_state surface;
 static u8 cells[ROWS_MAX][COLS_MAX];
-static u32 rows, cols, row, col, scale, foreground, background, ready;
+static u32 rows, cols, row, col, scale, foreground, background, ready, status_reserved;
 
 static void draw(u32 y, u32 x)
 {
@@ -62,18 +62,20 @@ static void draw(u32 y, u32 x)
 
 static void next_row(void)
 {
+    u32 terminal_rows = rows - status_reserved;
     col = 0;
-    if (row + 1U < rows) { ++row; return; }
-    for (u32 y = 0; y + 1U < rows; ++y) for (u32 x = 0; x < cols; ++x) {
+    if (row + 1U < terminal_rows) { ++row; return; }
+    for (u32 y = 0; y + 1U < terminal_rows; ++y) for (u32 x = 0; x < cols; ++x) {
         u8 next = cells[y+1U][x];
         if (next != cells[y][x]) { cells[y][x] = next; draw(y, x); }
     }
-    for (u32 x = 0; x < cols; ++x) if (cells[rows-1U][x] != ' ') { cells[rows-1U][x] = ' '; draw(rows-1U,x); }
+    for (u32 x = 0; x < cols; ++x) if (cells[row][x] != ' ') { cells[row][x] = ' '; draw(row,x); }
 }
 
 u32 x86_64_fb_terminal_init(const struct x86_64_framebuffer_state *framebuffer)
 {
     ready = 0;
+    status_reserved = 0;
     if (!framebuffer || !framebuffer->initialized || framebuffer->width < CELL_W || framebuffer->height < CELL_H) return 0;
     surface = *framebuffer;
     scale = surface.width >= 1600U && surface.height >= 900U ? 3U : surface.width >= 640U && surface.height >= 480U ? 2U : 1U;
@@ -109,5 +111,20 @@ void x86_64_fb_terminal_write(const char *text, u64 size)
         cells[row][col] = c;
         draw(row,col);
         ++col;
+    }
+}
+
+void x86_64_fb_terminal_status(const char *text, u64 size)
+{
+    if (!ready || !text || row + 1U >= rows) return;
+    status_reserved = 1U;
+    u32 status_row = rows - 1U;
+    for (u32 x = 0U; x < cols; ++x) {
+        u8 c = x < size ? (u8)text[x] : (u8)' ';
+        if (c < ' ' || c > '~') c = '?';
+        if (cells[status_row][x] != c) {
+            cells[status_row][x] = c;
+            draw(status_row, x);
+        }
     }
 }

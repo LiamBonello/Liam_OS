@@ -18,6 +18,7 @@ static struct {
     u8 no_reply;
     u8 absent;
     u8 busy;
+    u8 ignore_translation;
     u32 reads;
     u32 writes;
     u32 waits;
@@ -55,7 +56,7 @@ static void write_port(u16 port, u8 value)
         case 0xA7: controller.config |= 0x20U; return;
         case 0xAE: controller.config &= (u8)~0x10U; return;
         case 0x20:
-            assert((controller.config & 0x30U) == 0x30U);
+            assert((controller.config & 0x20U) && !controller.scanning);
             queue(controller.config, 0U); return;
         case 0x60: controller.config_write = 1U; return;
         default: assert(!"unexpected controller command");
@@ -65,6 +66,7 @@ static void write_port(u16 port, u8 value)
     assert(port == 0x60U);
     if (controller.config_write) {
         controller.config = value;
+        if (controller.ignore_translation) controller.config &= (u8)~0x40U;
         controller.config_write = 0U;
         return;
     }
@@ -105,11 +107,13 @@ static void reset(void)
 
 static void disabled_firmware_keyboard_is_enabled(void)
 {
+    struct x86_64_ps2_keyboard_setup setup;
     reset();
     /* Stale firmware/aux data must not be interpreted as a keyboard reply. */
     queue(0xABU, 0x20U);
     controller.resend_once = 1U;
-    assert(x86_64_ps2_keyboard_start(&io));
+    assert(x86_64_ps2_keyboard_start(&io, &setup));
+    assert(strcmp(setup.stage, "ready") == 0 && setup.config == 0x66U && setup.reply == 0xFAU);
     assert(controller.scanning && controller.scan_set == 2U);
     assert(controller.config == 0x67U); /* IRQ1, IRQ12, system, aux disabled, translation */
     assert(!controller.output_full);
@@ -117,21 +121,30 @@ static void disabled_firmware_keyboard_is_enabled(void)
 
 static void absent_or_unresponsive_controller_fails_boundedly(void)
 {
+    struct x86_64_ps2_keyboard_setup setup;
     reset();
     controller.absent = 1U;
-    assert(!x86_64_ps2_keyboard_start(&io));
+    assert(!x86_64_ps2_keyboard_start(&io, &setup));
+    assert(strcmp(setup.stage, "quiesce ports") == 0);
     assert(controller.writes == 0U && controller.reads < 16U);
 
     reset();
     controller.busy = 1U;
-    assert(!x86_64_ps2_keyboard_start(&io));
+    assert(!x86_64_ps2_keyboard_start(&io, &setup));
     assert(controller.writes == 0U && controller.waits <= 100000U);
 
     reset();
     controller.no_reply = 1U;
-    assert(!x86_64_ps2_keyboard_start(&io));
+    assert(!x86_64_ps2_keyboard_start(&io, &setup));
+    assert(strcmp(setup.stage, "disable scanning (F5)") == 0 && setup.reply == 0xFFU);
     assert(!controller.scanning && !(controller.config & 1U));
     assert(controller.waits <= 100000U);
+
+    reset();
+    controller.ignore_translation = 1U;
+    assert(!x86_64_ps2_keyboard_start(&io, &setup));
+    assert(strcmp(setup.stage, "verify config") == 0 && setup.config == 0x26U);
+    assert(!controller.scanning && !(controller.config & 1U));
 }
 
 static void poll_reads_keyboard_not_mouse_or_corrupt_data(void)

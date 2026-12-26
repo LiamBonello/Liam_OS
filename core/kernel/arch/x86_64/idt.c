@@ -1,5 +1,6 @@
 #include "boot_info.h"
 #include "console.h"
+#include "fb_terminal.h"
 #include "idt.h"
 #include "ps2_keyboard.h"
 #include "user_mode.h"
@@ -20,6 +21,8 @@
 #define X86_64_ICW4_8086 0x01U
 #define X86_64_PIC_MASK_ALL 0xFFU
 #define X86_64_PIC_EOI 0x20U
+#define X86_64_APIC_GLOBAL_ENABLE (1ULL << 11U)
+#define X86_64_APIC_X2APIC_ENABLE (1ULL << 10U)
 #define X86_64_PIT_CHANNEL_0 0x40U
 #define X86_64_PIT_COMMAND 0x43U
 #define X86_64_PIT_BASE_FREQUENCY 1193182U
@@ -30,6 +33,8 @@
 #define X86_64_KEYBOARD_BUFFER_CAPACITY 128U
 #define X86_64_PS2_STATUS_OUTPUT_FULL 0x01U
 #define X86_64_PS2_STATUS_INPUT_FULL 0x02U
+#define X86_64_PS2_STATUS_AUX 0x20U
+#define X86_64_PS2_STATUS_ERROR 0xC0U
 #define X86_64_PS2_COMMAND_ENABLE_AUX 0xA8U
 #define X86_64_PS2_COMMAND_WRITE_MOUSE 0xD4U
 #define X86_64_PS2_MOUSE_SET_DEFAULTS 0xF6U
@@ -77,7 +82,11 @@ static u32 irq_self_test_active;
 static volatile u32 timer_ticks;
 static struct x86_64_timer_state timer_state;
 static struct x86_64_keyboard_state keyboard_state;
+static struct x86_64_ps2_keyboard_setup keyboard_setup;
 static u32 keyboard_controller_ready;
+static u32 keyboard_irq_deliveries;
+static u32 keyboard_poll_scancodes;
+static u32 input_diagnostics_enabled;
 static struct x86_64_mouse_state mouse_state;
 static char keyboard_buffer[X86_64_KEYBOARD_BUFFER_CAPACITY];
 static u8 mouse_packet[X86_64_MOUSE_PACKET_SIZE];
@@ -548,6 +557,7 @@ static void report_keyboard_input(u8 scancode, u8 ascii, u32 from_irq)
 static u32 keyboard_accept_scancode(u8 scancode, u32 from_irq)
 {
     keyboard_state.scancodes_seen += 1U;
+    keyboard_poll_scancodes += !from_irq;
     keyboard_state.last_scancode = scancode;
 
     if (scancode == X86_64_SCANCODE_LEFT_SHIFT_PRESS ||
@@ -593,6 +603,7 @@ static u32 keyboard_accept_scancode(u8 scancode, u32 from_irq)
 static u32 keyboard_handle_irq(u64 vector)
 {
     if (vector != X86_64_IRQ_KEYBOARD_VECTOR) return 0U;
+    keyboard_irq_deliveries += 1U;
     u8 scancode;
     /* A pending IRQ can be stale after a polling read; AUX bytes belong to
      * the mouse handler and must never enter the keyboard decoder. */
@@ -612,13 +623,19 @@ static s32 mouse_sign_extend_delta(u8 value, u32 negative)
     return (s32)value;
 }
 
-static u32 mouse_handle_irq(u64 vector)
+static u32 mouse_poll_output(void)
 {
-    if (vector != X86_64_IRQ_MOUSE_VECTOR) {
+    u8 status = inb(X86_64_KEYBOARD_STATUS_PORT);
+    const u8 aux_output = X86_64_PS2_STATUS_OUTPUT_FULL | X86_64_PS2_STATUS_AUX;
+    if (status == 0xFFU || (status & aux_output) != aux_output) {
         return 0U;
     }
 
     u8 value = inb(X86_64_KEYBOARD_DATA_PORT);
+    if ((status & X86_64_PS2_STATUS_ERROR) != 0U) {
+        mouse_state.packet_index = 0U;
+        return 1U;
+    }
     mouse_state.bytes_seen += 1U;
 
     if (mouse_state.packet_index == 0U && (value & 0x08U) == 0U) {
@@ -857,11 +874,13 @@ void x86_64_keyboard_initialize(void)
     keyboard_state.last_scancode = 0U;
     keyboard_state.last_ascii = 0U;
     keyboard_state.keyboard_ok = 0U;
+    keyboard_irq_deliveries = 0U;
+    keyboard_poll_scancodes = 0U;
     keyboard_buffer_reset();
 
     /* IDT initialization starts with IRQ1/IRQ12 masked. Do not rely on
      * firmware having enabled the i8042 port or selected a scan code set. */
-    keyboard_controller_ready = x86_64_ps2_keyboard_start(&keyboard_io);
+    keyboard_controller_ready = x86_64_ps2_keyboard_start(&keyboard_io, &keyboard_setup);
     keyboard_state.irq1_unmasked = 0U;
     if (keyboard_controller_ready) {
         unmask_irq1();
@@ -870,6 +889,63 @@ void x86_64_keyboard_initialize(void)
                                   (keyboard_state.irq1_unmasked != 0U) &&
                                   (timer_state.interrupts_enabled_after != 0U)) ? 1U : 0U;
     x86_64_serial_write_u32("PS2 keyboard controller initialized: ", keyboard_controller_ready);
+}
+
+static void input_diag_hex(char *text, u32 digits, u32 value)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    for (u32 i = digits; i > 0U; --i) {
+        text[i - 1U] = hex[value & 15U];
+        value >>= 4U;
+    }
+}
+
+static void input_diag_write(const char *text)
+{
+    u64 length = 0U;
+    while (text[length] != '\0') ++length;
+    x86_64_fb_terminal_write(text, length);
+    x86_64_serial_write(text);
+}
+
+void x86_64_input_diagnostics_start(u64 apic_base)
+{
+    char setup[] = " CCB=00 reply=00\n";
+    input_diag_hex(setup + 5, 2U, keyboard_setup.config);
+    input_diag_hex(setup + 14, 2U, keyboard_setup.reply);
+    input_diag_write("PS/2 setup: ");
+    input_diag_write(keyboard_setup.stage);
+    input_diag_write(setup);
+
+    char masks[] = "PIC masks=00/00, APIC mode=";
+    input_diag_hex(masks + 10, 2U, inb(X86_64_PIC1_DATA));
+    input_diag_hex(masks + 13, 2U, inb(X86_64_PIC2_DATA));
+    input_diag_write(masks);
+    if ((apic_base & X86_64_APIC_GLOBAL_ENABLE) == 0U) {
+        input_diag_write("off\n");
+    } else if ((apic_base & X86_64_APIC_X2APIC_ENABLE) != 0U) {
+        input_diag_write("x2APIC\n");
+    } else {
+        input_diag_write("xAPIC\n");
+    }
+    input_diag_write("Stdin polling active without IRQ wakeups\n");
+
+    input_diagnostics_enabled = 1U;
+    x86_64_input_diagnostics_refresh();
+}
+
+void x86_64_input_diagnostics_refresh(void)
+{
+    if (!input_diagnostics_enabled) return;
+    char status[] = "PIT:000000 IRQ1:0000 SCAN:0000 POLL:0000 CHAR:0000 READ:0000 ST:00";
+    input_diag_hex(status + 4, 6U, timer_ticks);
+    input_diag_hex(status + 16, 4U, keyboard_irq_deliveries);
+    input_diag_hex(status + 26, 4U, keyboard_state.scancodes_seen);
+    input_diag_hex(status + 36, 4U, keyboard_poll_scancodes);
+    input_diag_hex(status + 46, 4U, keyboard_state.translated_chars_seen);
+    input_diag_hex(status + 56, 4U, keyboard_state.read_calls);
+    input_diag_hex(status + 64, 2U, inb(X86_64_KEYBOARD_STATUS_PORT));
+    x86_64_fb_terminal_status(status, sizeof(status) - 1U);
 }
 
 void x86_64_keyboard_get_state(struct x86_64_keyboard_state *state)
@@ -1152,16 +1228,19 @@ u64 x86_64_keyboard_read(char *buffer, u64 size)
         return 0ULL;
     }
 
-    /* On physical machines legacy IRQ1 delivery can differ from QEMU.
-     * Drain only keyboard bytes while excluding the IRQ handler, then
-     * consume the shared ring. No waiting and no auxiliary-byte stealing. */
+    /* Drain the shared controller output with IRQ handlers excluded. A
+     * pending AUX byte can otherwise block keyboard input when IRQ12 is
+     * unavailable. Route AUX bytes to the mouse decoder. */
     u64 flags = read_rflags();
     __asm__ volatile ("cli" ::: "memory");
     if (keyboard_controller_ready) {
         for (u32 i = 0U; i < 16U; ++i) {
             u8 scancode;
-            if (!x86_64_ps2_keyboard_read_scancode(&keyboard_io, &scancode)) break;
-            keyboard_accept_scancode(scancode, 0U);
+            if (x86_64_ps2_keyboard_read_scancode(&keyboard_io, &scancode)) {
+                keyboard_accept_scancode(scancode, 0U);
+            } else if (!mouse_poll_output()) {
+                break;
+            }
         }
     }
     keyboard_state.read_calls += 1U;
@@ -1263,7 +1342,8 @@ void x86_64_irq_handler(u64 vector)
         return;
     }
 
-    if (irq_self_test_active == 0U && mouse_handle_irq(vector) != 0U) {
+    if (irq_self_test_active == 0U && vector == X86_64_IRQ_MOUSE_VECTOR) {
+        mouse_poll_output();
         send_pic_eoi(vector);
         return;
     }

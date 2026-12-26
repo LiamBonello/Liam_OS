@@ -77,20 +77,24 @@ static u32 config_write(const struct x86_64_ps2_keyboard_io *io, u8 config)
            write_ready(io, DATA_PORT, config);
 }
 
-static u32 device_command(const struct x86_64_ps2_keyboard_io *io, u8 command)
+static u32 device_command(const struct x86_64_ps2_keyboard_io *io, u8 command, u8 *reply)
 {
     for (u32 i = 0U; i < DEVICE_RETRIES; ++i) {
-        u8 reply;
-        if (!write_ready(io, DATA_PORT, command) || !read_reply(io, &reply)) return 0U;
-        if (reply == ACK) return 1U;
-        if (reply != RESEND) return 0U;
+        *reply = 0xFFU;
+        if (!write_ready(io, DATA_PORT, command) || !read_reply(io, reply)) return 0U;
+        if (*reply == ACK) return 1U;
+        if (*reply != RESEND) return 0U;
     }
     return 0U;
 }
 
-u32 x86_64_ps2_keyboard_start(const struct x86_64_ps2_keyboard_io *io)
+u32 x86_64_ps2_keyboard_start(const struct x86_64_ps2_keyboard_io *io,
+                             struct x86_64_ps2_keyboard_setup *setup)
 {
     u8 config;
+    setup->stage = "quiesce ports";
+    setup->config = 0xFFU;
+    setup->reply = 0xFFU;
     if (!valid_io(io)) return 0U;
 
     /* Firmware may leave scanning, IRQ1 or the first interface disabled.
@@ -98,24 +102,43 @@ u32 x86_64_ps2_keyboard_start(const struct x86_64_ps2_keyboard_io *io)
      * masked until the device has acknowledged scanning and translation. */
     if (!write_ready(io, COMMAND_PORT, DISABLE_FIRST_PORT) ||
         !write_ready(io, COMMAND_PORT, DISABLE_SECOND_PORT) ||
-        !flush_output(io) ||
-        !write_ready(io, COMMAND_PORT, READ_CONFIG) ||
-        !read_reply(io, &config)) return 0U;
+        !flush_output(io)) return 0U;
+
+    setup->stage = "read config";
+    if (!write_ready(io, COMMAND_PORT, READ_CONFIG) ||
+        !read_reply(io, &setup->config)) return 0U;
 
     /* Preserve other controller configuration bits. The existing mouse
      * initialization enables the auxiliary interface after this completes. */
-    config = (u8)((config | CONFIG_TRANSLATE | CONFIG_CLOCK1_DISABLED) & ~CONFIG_IRQ1);
+    setup->stage = "enable port 1";
+    config = (u8)((setup->config | CONFIG_TRANSLATE | CONFIG_CLOCK1_DISABLED) & ~CONFIG_IRQ1);
     if (!config_write(io, config) ||
-        !write_ready(io, COMMAND_PORT, ENABLE_FIRST_PORT) ||
-        !device_command(io, DISABLE_SCANNING) ||
-        !device_command(io, SELECT_SCAN_SET) ||
-        !device_command(io, 2U) ||
-        !device_command(io, ENABLE_SCANNING)) return 0U;
+        !write_ready(io, COMMAND_PORT, ENABLE_FIRST_PORT)) return 0U;
+
+    setup->stage = "disable scanning (F5)";
+    if (!device_command(io, DISABLE_SCANNING, &setup->reply)) return 0U;
+    setup->stage = "select set 2 (F0/02)";
+    if (!device_command(io, SELECT_SCAN_SET, &setup->reply) ||
+        !device_command(io, 2U, &setup->reply)) return 0U;
+
+    /* Verify the translation and clock bits while scan bytes cannot be
+     * mistaken for the controller's reply. */
+    setup->stage = "verify config";
+    setup->config = 0xFFU;
+    if (!write_ready(io, COMMAND_PORT, READ_CONFIG) ||
+        !read_reply(io, &setup->config) ||
+        (setup->config & (CONFIG_TRANSLATE | CONFIG_CLOCK1_DISABLED | CONFIG_IRQ1)) !=
+            CONFIG_TRANSLATE) return 0U;
+
+    setup->stage = "enable scanning (F4)";
+    if (!device_command(io, ENABLE_SCANNING, &setup->reply)) return 0U;
 
     /* Set-2 device scancodes are translated by i8042 into the set-1
      * codes the existing kernel decoder understands. */
-    config = (u8)((config | CONFIG_TRANSLATE | CONFIG_IRQ1) & ~CONFIG_CLOCK1_DISABLED);
-    return config_write(io, config);
+    setup->stage = "enable IRQ1";
+    if (!config_write(io, (u8)(setup->config | CONFIG_IRQ1))) return 0U;
+    setup->stage = "ready";
+    return 1U;
 }
 
 u32 x86_64_ps2_keyboard_read_scancode(const struct x86_64_ps2_keyboard_io *io, u8 *scancode)

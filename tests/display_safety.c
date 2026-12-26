@@ -55,9 +55,19 @@ static void render(u32 width, u32 height, u8 depth)
     assert(buf[16 + ink_x * (depth/8U)] != (u8)background);
     x86_64_fb_terminal_write("\b",1);
     assert(buf[16 + ink_x * (depth/8U)] == (u8)background);
+
+    u32 rows = height / (9U * ink_x);
+    if (rows > 30U) rows = 30U;
+    u64 status_pixel = 16U + (u64)(rows - 1U) * 9U * ink_x * s.framebuffer_pitch +
+                       ink_x * (depth / 8U);
+    x86_64_fb_terminal_status("A", 1U);
+    assert(buf[status_pixel] != (u8)background);
     const char line[] = "Liam_OS x86_64 shell online 12345 ?\n";
     for (u32 n=0;n<45U;++n) x86_64_fb_terminal_write(line,sizeof(line)-1U);
     x86_64_fb_terminal_write("\r\b\xff\n",4);
+    assert(buf[status_pixel] != (u8)background);
+    x86_64_fb_terminal_status("", 0U);
+    assert(buf[status_pixel] == (u8)background);
     assert(!x86_64_framebuffer_put_pixel(&fb,width,height,0));
     for (u32 i=0;i<16;++i) assert(buf[i]==0xA5 && buf[16+length+i]==0xA5);
     /* Padding at end of every scan line must be untouched. */

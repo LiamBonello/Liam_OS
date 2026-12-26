@@ -11,9 +11,16 @@ struct x86_64_ps2_keyboard_io {
     void (*wait)(void);
 };
 
+struct x86_64_ps2_keyboard_setup {
+    const char *stage;
+    u8 config;
+    u8 reply;
+};
+
 /* Call before IRQ1/IRQ12 are unmasked. The auxiliary port is left disabled
  * for the existing mouse initialization to enable. */
-u32 x86_64_ps2_keyboard_start(const struct x86_64_ps2_keyboard_io *io);
+u32 x86_64_ps2_keyboard_start(const struct x86_64_ps2_keyboard_io *io,
+                             struct x86_64_ps2_keyboard_setup *setup);
 /* Nonblocking; do not consume auxiliary-device bytes. */
 u32 x86_64_ps2_keyboard_read_scancode(const struct x86_64_ps2_keyboard_io *io, u8 *scancode);
 
