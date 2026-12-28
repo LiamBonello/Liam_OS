@@ -14,14 +14,17 @@ static struct {
     u8 awaiting_set;
     u8 scan_set;
     u8 scanning;
-    u8 resend_once;
+    u32 resend_count;
     u8 no_reply;
     u8 absent;
     u8 busy;
     u8 ignore_translation;
+    u8 fail_device_command;
     u32 reads;
     u32 writes;
+    u32 device_command_writes;
     u32 waits;
+    u32 reply_delay;
 } controller;
 
 static void queue(u8 byte, u8 status)
@@ -37,6 +40,10 @@ static u8 read_port(u16 port)
     ++controller.reads;
     if (port == 0x64U) {
         if (controller.absent) return 0xFFU;
+        if (controller.reply_delay > 0U) {
+            controller.reply_delay--;
+            return (controller.busy ? 2U : 0U);
+        }
         return (controller.busy ? 2U : 0U) |
                (controller.output_full ? (1U | controller.output_status) : 0U);
     }
@@ -71,9 +78,11 @@ static void write_port(u16 port, u8 value)
         return;
     }
     assert((controller.config & 0x10U) == 0U && (controller.config & 1U) == 0U);
+    ++controller.device_command_writes;
     if (controller.no_reply) return;
-    if (controller.resend_once) {
-        controller.resend_once = 0U;
+    if (controller.fail_device_command && value == controller.fail_device_command) return;
+    if (controller.resend_count > 0U) {
+        controller.resend_count--;
         queue(0xFEU, 0U);
         return;
     }
@@ -111,7 +120,7 @@ static void disabled_firmware_keyboard_is_enabled(void)
     reset();
     /* Stale firmware/aux data must not be interpreted as a keyboard reply. */
     queue(0xABU, 0x20U);
-    controller.resend_once = 1U;
+    controller.resend_count = 1U;
     assert(x86_64_ps2_keyboard_start(&io, &setup));
     assert(strcmp(setup.stage, "ready") == 0 && setup.config == 0x66U && setup.reply == 0xFAU);
     assert(controller.scanning && controller.scan_set == 2U);
@@ -166,11 +175,209 @@ static void poll_reads_keyboard_not_mouse_or_corrupt_data(void)
     assert(!x86_64_ps2_keyboard_read_scancode(&io, &scan) && !controller.output_full);
 }
 
+/* --- New coverage: controller initialization failure --- */
+
+static void init_fails_on_resend_exhaustion(void)
+{
+    struct x86_64_ps2_keyboard_setup setup;
+    reset();
+    controller.resend_count = 3U;
+    assert(!x86_64_ps2_keyboard_start(&io, &setup));
+    assert(strcmp(setup.stage, "disable scanning (F5)") == 0);
+    assert(setup.reply == 0xFEU);
+    assert(controller.device_command_writes == 3U);
+    assert(!controller.scanning && !(controller.config & 1U));
+}
+
+static void init_succeeds_after_bounded_resends(void)
+{
+    struct x86_64_ps2_keyboard_setup setup;
+    reset();
+    controller.resend_count = 2U;
+    assert(x86_64_ps2_keyboard_start(&io, &setup));
+    assert(strcmp(setup.stage, "ready") == 0);
+    assert(controller.device_command_writes == 6U);
+    assert(controller.scanning && controller.scan_set == 2U);
+}
+
+static void init_succeeds_with_delayed_replies(void)
+{
+    struct x86_64_ps2_keyboard_setup setup;
+    reset();
+    controller.reply_delay = 3U;
+    assert(x86_64_ps2_keyboard_start(&io, &setup));
+    assert(strcmp(setup.stage, "ready") == 0);
+    assert(controller.scanning && controller.scan_set == 2U);
+}
+
+static void init_fails_at_scan_set_selection(void)
+{
+    struct x86_64_ps2_keyboard_setup setup;
+    reset();
+    /* F5 is ACKed, then the select-set-2 command (0xF0) receives no reply. */
+    controller.fail_device_command = 0xF0U;
+    assert(!x86_64_ps2_keyboard_start(&io, &setup));
+    assert(strcmp(setup.stage, "select set 2 (F0/02)") == 0);
+    assert(setup.reply == 0xFFU);
+    assert(controller.waits <= 100000U);
+    assert(!controller.scanning && !(controller.config & 1U));
+}
+
+static void init_fails_at_enable_scanning(void)
+{
+    struct x86_64_ps2_keyboard_setup setup;
+    reset();
+    controller.fail_device_command = 0xF4U;
+    assert(!x86_64_ps2_keyboard_start(&io, &setup));
+    assert(strcmp(setup.stage, "enable scanning (F4)") == 0);
+    assert(setup.reply == 0xFFU);
+    assert(controller.waits <= 100000U);
+    assert(!controller.scanning && !(controller.config & 1U));
+}
+
+static void init_fails_after_scan_set_selected(void)
+{
+    struct x86_64_ps2_keyboard_setup setup;
+    reset();
+    controller.fail_device_command = 0x02U;
+    assert(!x86_64_ps2_keyboard_start(&io, &setup));
+    assert(strcmp(setup.stage, "select set 2 (F0/02)") == 0);
+    assert(setup.reply == 0xFFU);
+    assert(controller.scan_set == 0U);
+    assert(!controller.scanning);
+}
+
+/* --- New coverage: key press and release handling --- */
+
+static void read_scancode_make_and_break_codes(void)
+{
+    u8 scan = 0xFFU;
+    reset();
+    assert(!x86_64_ps2_keyboard_read_scancode(&io, &scan));
+    assert(scan == 0xFFU && !controller.output_full);
+
+    /* Press 'a' (set-1 make code 0x1E). */
+    queue(0x1EU, 0U);
+    assert(x86_64_ps2_keyboard_read_scancode(&io, &scan) && scan == 0x1EU);
+    assert(!controller.output_full);
+
+    /* Release 'a' (set-1 make code with the break bit set, 0x1E | 0x80). */
+    queue(0x9EU, 0U);
+    assert(x86_64_ps2_keyboard_read_scancode(&io, &scan) && scan == 0x9EU);
+    assert(!controller.output_full);
+
+    /* Press then release left shift. */
+    queue(0x2AU, 0U);
+    assert(x86_64_ps2_keyboard_read_scancode(&io, &scan) && scan == 0x2AU);
+    queue(0xAAU, 0U);
+    assert(x86_64_ps2_keyboard_read_scancode(&io, &scan) && scan == 0xAAU);
+    assert(!controller.output_full);
+
+    /* Null and 0xFF bytes are never delivered as scancodes. */
+    queue(0x00U, 0U);
+    assert(!x86_64_ps2_keyboard_read_scancode(&io, &scan) && !controller.output_full);
+    queue(0xFFU, 0U);
+    assert(!x86_64_ps2_keyboard_read_scancode(&io, &scan) && !controller.output_full);
+    assert(!x86_64_ps2_keyboard_read_scancode(&io, &scan));
+}
+
+/* --- New coverage: modifier and extended scancodes --- */
+
+static void read_scancode_modifiers_and_extended(void)
+{
+    u8 scan = 0U;
+    reset();
+
+    /* Modifier press/release bytes pass through unchanged. */
+    queue(0x2AU, 0U); /* left shift press */
+    assert(x86_64_ps2_keyboard_read_scancode(&io, &scan) && scan == 0x2AU);
+    queue(0x36U, 0U); /* right shift press */
+    assert(x86_64_ps2_keyboard_read_scancode(&io, &scan) && scan == 0x36U);
+    queue(0x1DU, 0U); /* left ctrl press */
+    assert(x86_64_ps2_keyboard_read_scancode(&io, &scan) && scan == 0x1DU);
+    queue(0x38U, 0U); /* left alt press */
+    assert(x86_64_ps2_keyboard_read_scancode(&io, &scan) && scan == 0x38U);
+    queue(0xAAU, 0U); /* left shift release */
+    assert(x86_64_ps2_keyboard_read_scancode(&io, &scan) && scan == 0xAAU);
+    assert(!controller.output_full);
+
+    /* Extended scancode: 0xE0 prefix byte, then the extended make code. */
+    queue(0xE0U, 0U);
+    assert(x86_64_ps2_keyboard_read_scancode(&io, &scan) && scan == 0xE0U);
+    queue(0x1CU, 0U); /* numpad enter make (extended) */
+    assert(x86_64_ps2_keyboard_read_scancode(&io, &scan) && scan == 0x1CU);
+    assert(!controller.output_full);
+}
+
+/* --- New coverage: auxiliary mouse data --- */
+
+static void read_scancode_aux_bytes_skipped_then_keyboard(void)
+{
+    u8 scan = 0xFFU;
+    reset();
+
+    queue(0x30U, 0x20U);
+    assert(!x86_64_ps2_keyboard_read_scancode(&io, &scan) && controller.output_full);
+    assert(scan == 0xFFU);
+    (void)read_port(0x60U);
+    assert(!controller.output_full);
+
+    queue(0x31U, 0x20U);
+    assert(!x86_64_ps2_keyboard_read_scancode(&io, &scan) && controller.output_full);
+    assert(scan == 0xFFU);
+    (void)read_port(0x60U);
+    assert(!controller.output_full);
+
+    queue(0x1EU, 0U);
+    assert(x86_64_ps2_keyboard_read_scancode(&io, &scan) && scan == 0x1EU);
+    assert(!controller.output_full);
+}
+
+/* --- New coverage: polling when IRQ1 delivery is unavailable --- */
+
+static void polling_drains_scancodes_without_irq(void)
+{
+    u8 scan = 0xFFU;
+    u8 config_before;
+    u32 waits_before;
+    reset();
+    config_before = controller.config;
+    waits_before = controller.waits;
+
+    assert(!x86_64_ps2_keyboard_read_scancode(&io, &scan));
+    assert(scan == 0xFFU);
+    assert(controller.waits == waits_before);
+    assert(!x86_64_ps2_keyboard_read_scancode(&io, &scan));
+    assert(controller.waits == waits_before);
+    assert(!controller.output_full);
+
+    queue(0x1EU, 0U);
+    assert(x86_64_ps2_keyboard_read_scancode(&io, &scan) && scan == 0x1EU);
+    queue(0x9EU, 0U);
+    assert(x86_64_ps2_keyboard_read_scancode(&io, &scan) && scan == 0x9EU);
+
+    assert(!controller.output_full);
+    assert(!x86_64_ps2_keyboard_read_scancode(&io, &scan));
+    assert(controller.waits == waits_before);
+
+    assert(controller.config == config_before);
+}
+
 int main(void)
 {
     disabled_firmware_keyboard_is_enabled();
     absent_or_unresponsive_controller_fails_boundedly();
     poll_reads_keyboard_not_mouse_or_corrupt_data();
+    init_fails_on_resend_exhaustion();
+    init_succeeds_after_bounded_resends();
+    init_succeeds_with_delayed_replies();
+    init_fails_at_scan_set_selection();
+    init_fails_at_enable_scanning();
+    init_fails_after_scan_set_selected();
+    read_scancode_make_and_break_codes();
+    read_scancode_modifiers_and_extended();
+    read_scancode_aux_bytes_skipped_then_keyboard();
+    polling_drains_scancodes_without_irq();
     puts("PASS: PS/2 startup protocol, ACK/resend, bounded failure and keyboard-only reads");
     return 0;
 }
