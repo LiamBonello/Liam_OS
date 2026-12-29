@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Welcome to Liam OS Desktop
+Comment=Getting started and safe installation guidance
+Exec=firefox-esr file:///usr/share/liam-desktop/welcome.html
+Icon=help-about
+Terminal=false
+Categories=System;Documentation;

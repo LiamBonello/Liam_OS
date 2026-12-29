@@ -1,0 +1,84 @@
+name: Liam OS Desktop candidate
+on:
+  pull_request:
+    branches: [Production]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-candidate.yml'
+  push:
+    branches: [Production]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-candidate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-candidate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # matches existing repository CI
+        with:
+          persist-credentials: false
+      - name: Validate source configuration
+        run: python3 desktop/check-source.py
+      - name: Test build and VM harness helpers
+        run: python3 desktop/test-harness.py
+      - name: Install host VM tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 ovmf e2fsprogs util-linux
+          if test -c /dev/kvm; then sudo chmod a+rw /dev/kvm; fi
+          df -h .
+      - name: Build candidate in a disposable Debian 13 container
+        run: |
+          mkdir -p dist/desktop
+          # live-build uses chroots, mounts and filesystem tools; use privilege only
+          # on this ephemeral GitHub-hosted runner, never a developer's real disks.
+          docker run --rm --privileged \
+            -v "$PWD/desktop:/src:ro" -v "$PWD/dist/desktop:/out" \
+            debian:trixie bash -euc '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y live-build debootstrap ca-certificates xorriso squashfs-tools grub-pc-bin grub-efi-amd64-bin mtools dosfstools
+              /src/build.sh /out
+            '
+      - name: Boot the exact ISO as UEFI Secure Boot USB with writable sentinel disks
+        run: |
+          cd dist/desktop
+          sha256sum -c SHA256SUMS
+          cd ../..
+          python3 desktop/check-vm.py dist/desktop/liam-os-desktop-amd64.iso --report-dir dist/desktop
+          tr -d '\r' < dist/desktop/vm-serial.log | grep '^PKG ' > dist/desktop/PACKAGE-SOURCES.txt
+          test -s dist/desktop/PACKAGE-SOURCES.txt
+          printf 'Source commit: %s\nCANDIDATE: VM-validated live USB only. Physical hardware and installed-system validation are outstanding.\n' "$GITHUB_SHA" > dist/desktop/CANDIDATE.txt
+      - name: Upload diagnostics even on failure
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # matches existing repository CI
+        with:
+          name: liam-desktop-diagnostics-${{ github.sha }}
+          path: |
+            dist/desktop/*.log
+            dist/desktop/*layout.txt
+            dist/desktop/live-files.txt
+            dist/desktop/VM-RESULT.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload VM-validated desktop candidate, not an official release
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: liam-os-desktop-LIVE-CANDIDATE-amd64-${{ github.sha }}
+          path: |
+            dist/desktop/liam-os-desktop-amd64.iso
+            dist/desktop/SHA256SUMS
+            dist/desktop/VM-RESULT.json
+            dist/desktop/CANDIDATE.txt
+            dist/desktop/PACKAGE-SOURCES.txt
+            dist/desktop/*.packages
+          if-no-files-found: error
+          retention-days: 7

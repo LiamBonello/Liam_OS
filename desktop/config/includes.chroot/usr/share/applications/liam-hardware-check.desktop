@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Liam Hardware Check
+Comment=Inspect local hardware and drivers without modifying disks
+Exec=konsole --hold -e liam-hardware-check
+Icon=computer
+Terminal=false
+Categories=System;

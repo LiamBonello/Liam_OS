@@ -6,7 +6,7 @@
 
 ## Architecture
 
-- Legacy i386 GRUB Multiboot target remains as a reference; the development root Makefile defaults to the native x86_64 GRUB Multiboot2 target.
+- At the time of this historical audit, a legacy i386 GRUB Multiboot target remained as a reference. It has since been retired from the current source tree. Both root and core Makefiles now target native x86_64 GRUB Multiboot2. The x86_64 bootstrap remains intact.
 - The x86_64 path initializes paging, GDT/TSS/IDT, physical-page allocator, early heap, process/address-space handling, ELF64 loading, a bespoke syscall ABI, embedded VFS and user applications.
 - Development adds PCI/device discovery, ACPI, AHCI/NVMe and a tiny LiamFS, USB HID and HDA foundations, e1000 diagnostic ring work, service processes, framebuffer rectangles and a serial shell. This is substantial native OS engineering, but device diagnostics and app readiness messages are not general-purpose drivers or fully functional desktop applications.
 - Host scripts build ISO/USB and a GPT/EFI bootable disk-image candidate, and exercise BIOS/UEFI QEMU boot, a host-built installer and interactive serial-shell smoke scenarios.

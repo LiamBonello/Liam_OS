@@ -1,8 +1,4 @@
 BUILD_DIR := build
-ISO_DIR := $(BUILD_DIR)/iso
-USERLAND_BUILD_DIR := $(BUILD_DIR)/userland
-KERNEL := $(BUILD_DIR)/kernel.bin
-ISO := $(BUILD_DIR)/liam_os.iso
 X86_64_BUILD_DIR := $(BUILD_DIR)/x86_64
 X86_64_USERLAND_BUILD_DIR := $(X86_64_BUILD_DIR)/userland
 X86_64_USERLAND_INIT_OBJ := $(X86_64_USERLAND_BUILD_DIR)/init.o
@@ -93,20 +89,17 @@ X86_64_IDT_OBJ := $(X86_64_BUILD_DIR)/kernel/arch/x86_64/idt.o
 X86_64_PS2_KEYBOARD_OBJ := $(X86_64_BUILD_DIR)/kernel/arch/x86_64/ps2_keyboard.o
 X86_64_BOOT_OBJ := $(X86_64_BOOT32_OBJ) $(X86_64_START_OBJ) $(X86_64_IDT_STUBS_OBJ) $(X86_64_USER_MODE_ASM_OBJ) $(X86_64_USERLAND_IMAGES_OBJ) $(X86_64_HIGHER_HALF_PROBE_ASM_OBJ) $(X86_64_HIGHER_HALF_PROBE_C_OBJ) $(X86_64_KERNEL_C_OBJ) $(X86_64_CONSOLE_OBJ) $(X86_64_BOOT_INFO_OBJ) $(X86_64_BOOT_CONTEXT_OBJ) $(X86_64_CPUID_OBJ) $(X86_64_ACPI_OBJ) $(X86_64_AHCI_OBJ) $(X86_64_NVME_OBJ) $(X86_64_BLOCK_OBJ) $(X86_64_GPT_OBJ) $(X86_64_ROOT_VOLUME_OBJ) $(X86_64_STORAGE_GEOMETRY_OBJ) $(X86_64_PCI_OBJ) $(X86_64_STORAGE_HW_OBJ) $(X86_64_DESKTOP_SERVICES_OBJ) $(X86_64_DEVICE_SERVICES_OBJ) $(X86_64_FRAMEBUFFER_OBJ) $(X86_64_FB_TERMINAL_OBJ) $(X86_64_RUNTIME_OBJ) $(X86_64_HEAP_OBJ) $(X86_64_LIAMFS_OBJ) $(X86_64_PROCESS_OBJ) $(X86_64_USER_MODE_OBJ) $(X86_64_VFS_OBJ) $(X86_64_GDT_OBJ) $(X86_64_TSS_OBJ) $(X86_64_MEMORY_LAYOUT_OBJ) $(X86_64_PAGING_OBJ) $(X86_64_PAGING_PLAN_OBJ) $(X86_64_PAGING_BUILDER_OBJ) $(X86_64_PMM_PLAN_OBJ) $(X86_64_PMM_OBJ) $(X86_64_IDT_OBJ) $(X86_64_PS2_KEYBOARD_OBJ)
 
-ARCH ?= i386
-SUPPORTED_ARCHES := i386 x86_64
-ARCH_DIR := kernel/arch/$(ARCH)
+# The native target is 64-bit only. The 32-bit bootstrap inside the x86_64
+# architecture is still required by Multiboot2 and is not the old i386 kernel.
+ARCH ?= x86_64
+ifneq ($(ARCH),x86_64)
+$(error Unsupported ARCH '$(ARCH)'. Supported: x86_64)
+endif
 
 ASM := nasm
 CC := clang
 LD := ld.lld
 GRUB_FILE := grub-file
-QEMU := qemu-system-i386
-
-ASMFLAGS_i386 := -f elf32
-CFLAGS_i386 := -target i386-elf -ffreestanding -fno-stack-protector -fno-pic -fno-builtin -mno-sse -mno-mmx -Wall -Wextra -MMD -MP -O0
-LDFLAGS_i386 := -T linker.ld -nostdlib -m elf_i386
-QEMU_i386 := qemu-system-i386
 
 ASMFLAGS_x86_64 := -f elf64
 CFLAGS_x86_64 := -target x86_64-elf -ffreestanding -fno-stack-protector -fno-pic -fno-builtin -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -Wall -Wextra -MMD -MP -O0
@@ -114,113 +107,14 @@ LDFLAGS_x86_64 := -T linker.x86_64.ld -nostdlib -m elf_x86_64
 X86_64_USERLAND_LDFLAGS := -nostdlib -m elf_x86_64
 QEMU_x86_64 := qemu-system-x86_64
 
-ASMFLAGS := $(ASMFLAGS_$(ARCH))
-BASE_CFLAGS := $(CFLAGS_$(ARCH))
-CFLAGS := $(BASE_CFLAGS)
-LDFLAGS := $(LDFLAGS_$(ARCH))
-QEMU := $(QEMU_$(ARCH))
+.DEFAULT_GOAL := all
+.PHONY: all clean run run-debug debug check-tools x86_64-info x86_64-check-tools x86_64-iso-check-tools x86_64-run-check-tools x86_64-kernel x86_64-iso x86_64-usb-image x86_64-run x86_64-run-gui x86_64-run-usb x86_64-smoke x86_64-exception-test-iso x86_64-exception-test-run
 
-ifneq ($(filter $(ARCH),$(SUPPORTED_ARCHES)),$(ARCH))
-$(error Unsupported ARCH '$(ARCH)'. Supported: $(SUPPORTED_ARCHES))
-endif
-
-ifeq ($(ARCH),x86_64)
-$(error Use the explicit x86_64 targets: 'make x86_64-kernel', 'make x86_64-iso', or 'make x86_64-run'. The legacy ARCH variable is only for the i386 reference path.)
-endif
-
-ASM_SRC := \
-	$(ARCH_DIR)/start.asm \
-	$(ARCH_DIR)/gdt_load.asm \
-	$(ARCH_DIR)/idt_stubs.asm \
-	$(ARCH_DIR)/paging_load.asm \
-	$(ARCH_DIR)/context_switch.asm \
-	$(ARCH_DIR)/irq.asm \
-	$(ARCH_DIR)/ring3_entry.asm \
-	kernel/userland/userland_images.asm
-
-C_SRC := \
-	kernel/core/kernel.c \
-	kernel/core/boot.c \
-	kernel/core/kernel_symbols.c \
-	kernel/core/log.c \
-	kernel/core/panic.c \
-	kernel/core/assert.c \
-	kernel/core/status.c \
-	kernel/core/string.c \
-	kernel/core/system.c \
-	kernel/core/shell.c \
-	kernel/core/scheduler.c \
-	kernel/core/process.c \
-	kernel/core/fd_table.c \
-	kernel/core/user_image.c \
-	kernel/core/exec.c \
-	kernel/core/syscall.c \
-	kernel/fs/vfs.c \
-	kernel/fs/initramfs.c \
-	kernel/loader/flat_binary.c \
-	kernel/loader/elf32.c \
-	$(ARCH_DIR)/gdt.c \
-	$(ARCH_DIR)/tss.c \
-	$(ARCH_DIR)/ring3.c \
-	$(ARCH_DIR)/idt.c \
-	$(ARCH_DIR)/pic.c \
-	$(ARCH_DIR)/paging.c \
-	kernel/drivers/vga.c \
-	kernel/drivers/timer.c \
-	kernel/drivers/keyboard.c \
-	kernel/memory/pmm.c \
-	kernel/memory/heap.c \
-	kernel/memory/vmm.c
-
-ASM_OBJ := $(patsubst %.asm,$(BUILD_DIR)/%.o,$(ASM_SRC))
-C_OBJ := $(patsubst %.c,$(BUILD_DIR)/%.o,$(C_SRC))
-USERLAND_IMAGES_OBJ := $(BUILD_DIR)/kernel/userland/userland_images.o
-
-USERLAND_FLAT_NAMES := \
-	init \
-	hello \
-	about \
-	pid \
-	ticks \
-	syscheck \
-	sysbadptr \
-	os-release \
-	cat \
-	clear \
-	help \
-	uptime \
-	args \
-	echo \
-	sh
-
-USERLAND_FLAT_SRC := \
-	$(foreach name,$(USERLAND_FLAT_NAMES),userland/flat/$(name)/$(name).asm)
-
-USERLAND_FLAT_BIN := \
-	$(addprefix $(USERLAND_BUILD_DIR)/,$(addsuffix .bin,$(USERLAND_FLAT_NAMES)))
-
-VPATH := \
-	$(ARCH_DIR) \
-	kernel/core \
-	kernel/fs \
-	kernel/loader \
-	kernel/drivers \
-	kernel/memory \
-	kernel/userland
-
-.PHONY: all clean run run-debug debug check-tools userland x86_64-info x86_64-check-tools x86_64-iso-check-tools x86_64-run-check-tools x86_64-kernel x86_64-iso x86_64-usb-image x86_64-run x86_64-run-gui x86_64-run-usb x86_64-smoke x86_64-exception-test-iso x86_64-exception-test-run
-
-all: $(ISO)
-
-debug: CFLAGS := $(BASE_CFLAGS) -DLIAM_OS_DEBUG
-debug: clean $(ISO)
-
-check-tools:
-	@command -v $(ASM) >/dev/null || (echo "Missing tool: $(ASM)" && exit 1)
-	@command -v $(CC) >/dev/null || (echo "Missing tool: $(CC)" && exit 1)
-	@command -v $(LD) >/dev/null || (echo "Missing tool: $(LD)" && exit 1)
-	@command -v grub-mkrescue >/dev/null || (echo "Missing tool: grub-mkrescue" && exit 1)
-	@command -v $(QEMU) >/dev/null || (echo "Missing tool: $(QEMU)" && exit 1)
+all: x86_64-iso
+debug: x86_64-kernel
+run: x86_64-run
+run-debug: x86_64-run
+check-tools: x86_64-iso-check-tools
 
 x86_64-check-tools:
 	@command -v $(ASM) >/dev/null || (echo "Missing tool: $(ASM)" && exit 1)
@@ -237,7 +131,7 @@ x86_64-run-check-tools: x86_64-iso-check-tools
 x86_64-info:
 	@echo "Liam_OS x86_64 path is the active target architecture."
 	@echo "From the repository root, make, make run, and make check target x86_64."
-	@echo "Inside core/, use explicit x86_64-* targets; bare make remains the legacy i386 reference path."
+	@echo "Inside core/, bare make and x86_64-iso both build the 64-bit ISO."
 	@echo "Targets: make x86_64-kernel, make x86_64-iso, make x86_64-run"
 	@echo "Artifacts: $(X86_64_KERNEL), $(X86_64_ISO), and $(X86_64_USB_IMAGE)"
 	@echo "Optional self-test targets: make x86_64-exception-test-iso and make x86_64-exception-test-run"
@@ -278,20 +172,6 @@ $(X86_64_BUILD_DIR): | $(BUILD_DIR)
 
 $(X86_64_USERLAND_BUILD_DIR): | $(X86_64_BUILD_DIR)
 	mkdir -p $(X86_64_USERLAND_BUILD_DIR)
-
-$(USERLAND_BUILD_DIR): | $(BUILD_DIR)
-	mkdir -p $(USERLAND_BUILD_DIR)
-
-userland: $(USERLAND_FLAT_BIN)
-
-define BUILD_USERLAND_FLAT
-$(USERLAND_BUILD_DIR)/$(1).bin: userland/flat/$(1)/$(1).asm | $(USERLAND_BUILD_DIR)
-	$$(ASM) -f bin $$< -o $$@
-endef
-
-$(foreach name,$(USERLAND_FLAT_NAMES),$(eval $(call BUILD_USERLAND_FLAT,$(name))))
-
-$(USERLAND_IMAGES_OBJ): $(USERLAND_FLAT_BIN)
 
 $(X86_64_USERLAND_INIT_OBJ): userland/x86_64/init/init.asm | $(X86_64_USERLAND_BUILD_DIR)
 	$(ASM) $(ASMFLAGS_x86_64) $< -o $@
@@ -586,33 +466,8 @@ $(X86_64_EXCEPTION_TEST_ISO): $(X86_64_KERNEL) $(X86_64_EXCEPTION_TEST_GRUB_CFG)
 	cp $(X86_64_EXCEPTION_TEST_GRUB_CFG) $(X86_64_EXCEPTION_TEST_ISO_DIR)/boot/grub/grub.cfg
 	grub-mkrescue -o $(X86_64_EXCEPTION_TEST_ISO) $(X86_64_EXCEPTION_TEST_ISO_DIR)
 
-$(BUILD_DIR)/%.o: %.asm | $(BUILD_DIR)
-	mkdir -p $(dir $@)
-	$(ASM) $(ASMFLAGS) $< -o $@
-
-$(BUILD_DIR)/%.o: %.c | $(BUILD_DIR)
-	mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(KERNEL): $(ASM_OBJ) $(C_OBJ) linker.ld
-	$(LD) $(LDFLAGS) $(ASM_OBJ) $(C_OBJ) -o $@
-	$(GRUB_FILE) --is-x86-multiboot $@
-
-$(ISO): $(KERNEL) boot/grub.cfg
-	rm -rf $(ISO_DIR)
-	mkdir -p $(ISO_DIR)/boot/grub
-	cp $(KERNEL) $(ISO_DIR)/boot/kernel.bin
-	cp boot/grub.cfg $(ISO_DIR)/boot/grub/grub.cfg
-	grub-mkrescue -o $(ISO) $(ISO_DIR)
-
 clean:
 	rm -rf $(BUILD_DIR)
 
-run: check-tools $(ISO)
-	$(QEMU) -cdrom $(ISO)
-
-run-debug: debug
-	$(QEMU) -cdrom $(ISO)
-
 # Rebuild C objects when shared headers (including ABI structs) change.
--include $(C_OBJ:.o=.d) $(X86_64_BOOT_OBJ:.o=.d)
+-include $(X86_64_BOOT_OBJ:.o=.d)
