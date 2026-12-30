@@ -36,6 +36,7 @@ check-update-safety-host:
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/native_update_manifest.py
 	./scripts/check-update-journal-host.sh
 	./scripts/check-update-store-host.sh
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/vm_update_fixture.py
 
 x86_64-update-candidate:
 	./scripts/build-x86_64-update-candidate.sh

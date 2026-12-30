@@ -1,6 +1,6 @@
 # Liam OS system updates — experimental implementation
 
-**Status: native metadata/integrity primitives, A/B reservation and journal, disposable-backend native transaction engine, plus host-only signed A/B reference implementation; not native OTA or production release software.**
+**Status: native metadata/integrity primitives, A/B reservation and journal, disposable-backend native transaction engine and VM device integration, plus host-only signed A/B reference implementation; not native OTA or production release software.**
 The aim is one USB install followed by verified updates from Settings, preserving user
 files. Neither installed mode nor the updater is ready to write a physical disk.
 Keep the native kernel; Python and OpenSSL are build/test-host dependencies only.
@@ -85,9 +85,7 @@ not a privileged update service.
 
 `update_store.c` implements the next integration layer in freestanding C.
 It accepts a strictly bounded 65 MiB partition-relative I/O interface with
-explicit write, flush and independent readback callbacks. Current callers
-are limited to private RAM sectors at kernel boot and disposable regular-file
-host tests; there is deliberately **no physical block-device binding**.
+explicit write, flush and independent readback callbacks. Current callers are limited to private RAM sectors at kernel boot, disposable regular-file host tests, and an isolated marked VM-only block-device fixture. There is deliberately **no production physical block-device binding**.
 
 The engine models initial enrollment, streaming staging, trial selection and
 health confirmation. It checks the confirmed slot before staging, validates a
@@ -108,11 +106,22 @@ torn writes and corrupt readback. A separate disposable regular-file integration
 test calls fsync, closes and reopens the file and verifies untouched outside-region
 sentinels. CI additionally runs that integration on the exact boot-tested
 kernel payload, cross-checking SHA-256 against the existing host tool.
-This is not evidence that AHCI or NVMe hardware honors flush or cache bypass.
+The separate destructive VM kernel now runs a three-version transaction using
+the same storage engine against both virtual AHCI and NVMe devices. The binding
+requires the exact 80 MiB test geometry, a complete test-only marker, blank
+target sectors, explicit write permission and successful device flush. It
+restricts I/O to four known sectors in a 65 MiB reserved region; it is not a
+general partition-write API. AHCI uses IDENTIFY-gated FLUSH CACHE EXT, NVMe
+uses namespace-specific Flush. Readback bypasses the Liam block software cache.
+CI independently verifies both persisted journals, distinct payload SHA-256
+digests, diagnostic patterns and all non-test sectors after the VM exits.
+The normal kernel rejects the destructive boot token even if manually inserted
+in GRUB; CI boots a repackaged copy of the exact normal kernel to prove that
+it leaves marked fixture disks untouched. These are emulated-device tests,
+not evidence that physical SSDs survive power loss or a real boot succeeds.
 
 Still required: native Ed25519 verification of exact signed manifests, protected
-monotonic sequence and key provisioning, real partition-scoped uncached reads,
-device flush semantics, trusted bootloader/recovery selection and authenticated
+monotonic sequence and key provisioning, production partition-scoped uncached reads and device flush validation, trusted bootloader/recovery selection and authenticated
 running identity. Callback inputs are privileged test inputs, not an external
 update API. Test signatures, digests and CRCs do not establish verified boot.
 

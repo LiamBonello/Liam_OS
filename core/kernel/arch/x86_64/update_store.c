@@ -222,36 +222,59 @@ static u32 test_source(void *ctx,u64 offset,u8 *bytes,u32 count)
     copy(bytes,(const u8 *)ctx+offset,count);
     return 1;
 }
-u32 x86_64_update_store_selftest(void)
+static u32 test_digest(const u8 *bytes,u8 *digest)
 {
-    static struct test_store store;
-    static const u8 expected[32]={
-        0xba,0x78,0x16,0xbf,0x8f,0x01,0xcf,0xea,0x41,0x41,0x40,0xde,0x5d,0xae,0x22,0x23,
-        0xb0,0x03,0x61,0xa3,0x96,0x17,0x7a,0x9c,0xb4,0x10,0xff,0x61,0xf2,0x00,0x15,0xad};
-    struct x86_64_update_io io;
+    struct x86_64_update_hash hash;
+    x86_64_update_hash_init(&hash);
+    return x86_64_update_hash_append(&hash,bytes,3) && x86_64_update_hash_finish(&hash,digest);
+}
+
+u32 x86_64_update_store_fixture_test(const struct x86_64_update_io *io)
+{
     struct x86_64_update_source source;
     struct x86_64_update_journal journal;
     struct x86_64_update_record baseline,running;
     struct x86_64_update_manifest manifest;
+    u8 sector[SECTOR];
     u32 slot;
-    for (u32 i=0; i<4; ++i) for (u32 j=0; j<SECTOR; ++j) store.bytes[i][j]=0;
+    /* Check every sector this three-byte fixture can modify before any write.
+     * The caller must additionally identify and isolate the disposable device. */
+    const u64 lbas[]={0,1,X86_64_UPDATE_CONTROL_SECTORS,
+                     X86_64_UPDATE_CONTROL_SECTORS+X86_64_UPDATE_SLOT_SECTORS};
+    for (u32 n=0;n<4;++n) {
+        if (!read_sector(io,lbas[n],sector)) return 0;
+        for (u32 i=0;i<SECTOR;++i) if (sector[i]) return 0;
+    }
+    source.context=(void *)"abc"; source.read=test_source;
+    baseline.size=3; baseline.sequence=1;
+    manifest.size=3; manifest.sequence=2; manifest.issued_at=100; manifest.expires_at=200;
+    for (u32 i=0;i<20;++i) manifest.source_commit[i]=0;
+    if (!test_digest((const u8 *)"abc",baseline.sha256) ||
+        !test_digest((const u8 *)"def",manifest.sha256) ||
+        !x86_64_update_journal_initial(&journal) ||
+        !x86_64_update_journal_encode(&journal,sector) ||
+        !write_sector(io,0,sector) || !io->flush(io->context) ||
+        !x86_64_update_store_enroll(io,&baseline,&source)) return 0;
+    source.context=(void *)"def";
+    if (!x86_64_update_store_stage(io,&manifest,&source,100,1) ||
+        !x86_64_update_store_select(io,&slot,&running) || slot!=1 || running.sequence!=2 ||
+        !x86_64_update_store_select(io,&slot,&running) || slot!=0 || running.sequence!=1 ||
+        x86_64_update_store_stage(io,&manifest,&source,100,1)) return 0;
+    manifest.sequence=3;
+    source.context=(void *)"ghi";
+    return test_digest((const u8 *)"ghi",manifest.sha256) &&
+           x86_64_update_store_stage(io,&manifest,&source,100,2) &&
+           x86_64_update_store_select(io,&slot,&running) && slot==1 && running.sequence==3 &&
+           x86_64_update_store_confirm(io,slot,&running) &&
+           x86_64_update_store_select(io,&slot,&running) && slot==1 && running.sequence==3;
+}
+
+u32 x86_64_update_store_selftest(void)
+{
+    static struct test_store store;
+    struct x86_64_update_io io;
+    for (u32 i=0;i<4;++i) for (u32 j=0;j<SECTOR;++j) store.bytes[i][j]=0;
     io.context=&store; io.sector_count=X86_64_UPDATE_REGION_SECTORS;
     io.read_uncached=test_read; io.write=test_write; io.flush=test_flush;
-    source.context=(void *)"abc"; source.read=test_source;
-    baseline.size=3; baseline.sequence=1; copy(baseline.sha256,expected,32);
-    manifest.size=3; manifest.sequence=2; manifest.issued_at=100; manifest.expires_at=200;
-    copy(manifest.sha256,expected,32);
-    for (u32 i=0; i<20; ++i) manifest.source_commit[i]=0;
-    if (!x86_64_update_journal_initial(&journal) ||
-        !x86_64_update_journal_encode(&journal,store.bytes[0]) ||
-        !x86_64_update_store_enroll(&io,&baseline,&source) ||
-        !x86_64_update_store_stage(&io,&manifest,&source,100,1) ||
-        !x86_64_update_store_select(&io,&slot,&running) || slot!=1 || running.sequence!=2 ||
-        !x86_64_update_store_select(&io,&slot,&running) || slot!=0 || running.sequence!=1 ||
-        x86_64_update_store_stage(&io,&manifest,&source,100,1)) return 0;
-    manifest.sequence=3;
-    return x86_64_update_store_stage(&io,&manifest,&source,100,2) &&
-           x86_64_update_store_select(&io,&slot,&running) && slot==1 && running.sequence==3 &&
-           x86_64_update_store_confirm(&io,slot,&running) &&
-           x86_64_update_store_select(&io,&slot,&running) && slot==1 && running.sequence==3;
+    return x86_64_update_store_fixture_test(&io);
 }

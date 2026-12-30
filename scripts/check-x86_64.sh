@@ -12,14 +12,10 @@ trap 'exit 1' INT TERM
 
 cd "$CORE"
 make clean
-make x86_64-iso \
-  X86_64_ISO=build/x86_64/liam_os_x86_64_storage_smoke.iso \
-  X86_64_ISO_DIR=build/x86_64/iso-storage-smoke \
-  X86_64_GRUB_CFG=boot/grub-x86_64-storage-smoke.cfg
+make x86_64-storage-smoke-iso
 
 rm -f "$LOG" "$DISK" "$NVME_DISK"
-truncate -s 64M "$DISK"
-truncate -s 64M "$NVME_DISK"
+python3 "$ROOT/scripts/vm-update-fixture.py" create "$DISK" "$NVME_DISK"
 export DISK
 export NVME_DISK
 
@@ -105,9 +101,9 @@ timeout 220s sh -c '
     -netdev user,id=net0 \
     -device e1000,netdev=net0 \
     -device ich9-ahci,id=ahci \
-    -drive if=none,id=liamdisk,file="$DISK",format=raw \
+    -drive if=none,id=liamdisk,file="$DISK",format=raw,cache=writeback \
     -device ide-hd,drive=liamdisk,bus=ahci.0 \
-    -drive if=none,id=liamnvme,file="$NVME_DISK",format=raw \
+    -drive if=none,id=liamnvme,file="$NVME_DISK",format=raw,cache=writeback \
     -device nvme,drive=liamnvme,serial=liamnvme0
 ' >"$LOG" 2>&1
 status=$?
@@ -135,6 +131,9 @@ require_marker "boot-pipeline: Kernel ready"
 require_marker "Native update integrity selftest: 1"
 require_marker "Native update journal selftest: 1"
 require_marker "Native update store RAM selftest: 1"
+require_marker "AHCI durable update fixture: 1"
+require_marker "NVMe durable update fixture: 1"
+python3 "$ROOT/scripts/vm-update-fixture.py" verify "$DISK" "$NVME_DISK"
 require_marker "Memory protection: NX and supervisor write protect enabled"
 require_marker "boot-pipeline: init ready"
 python3 "$ROOT/scripts/check-vm-diagnostics.py" "$LOG"

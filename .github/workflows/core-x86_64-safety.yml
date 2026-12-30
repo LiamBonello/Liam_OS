@@ -1,4 +1,4 @@
-name: Core x86_64 safety and boot
+name: Liam OS Production - native boot and laptop live qualification
 on:
   pull_request:
     branches: [Production]
@@ -9,8 +9,9 @@ permissions:
   contents: read
 jobs:
   vm-and-host-checks:
+    if: github.ref == 'refs/heads/Production' || github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -19,20 +20,45 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential clang lld nasm grub-common grub-pc-bin grub-efi-amd64-bin xorriso qemu-system-x86 ovmf gdisk mtools ripgrep python3 openssl
-      - name: Run signed update safety tests independently of VM boots
-        run: make check-update-safety-host
-      - name: Validate raw USB image layout with real tooling
-        run: make x86_64-usb-image
-      - name: Build and verify experimental live USB artifacts
+      - name: Build and verify native OS, disposable storage, installed VM and exact live USB
         run: |
           make x86_64-release
           cd dist
           sha256sum -c SHA256SUMS
-      - name: Package exact boot-tested kernel and exercise signed update lab
+      - name: Exercise signed update lab on exact boot-tested kernel
         run: |
           make x86_64-update-candidate
           make check-x86_64-update-candidate
-      - name: Upload unsigned experimental update candidate
+      - name: Prepare laptop-only live artifact and qualification report
+        run: |
+          cd dist
+          sha256sum liam_os_x86_64.iso liam_os_x86_64_installed.img liam_os_x86_64_release.txt > VM-SHA256SUMS
+          mkdir live-hardware-test
+          cp liam_os_x86_64_usb.img live-hardware-test/
+          cp liam_os_x86_64_hardware_profile.txt live-hardware-test/
+          cd live-hardware-test
+          sha256sum liam_os_x86_64_usb.img > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          printf 'Experimental LIVE USB ONLY; no SSD install or native OTA.\nSource commit: %s\nUnsigned bootloader. Physical hardware not certified.\n' "$GITHUB_SHA" > LIVE-TEST-ONLY.txt
+          {
+            echo '## Native experimental OS qualification'
+            echo
+            echo 'Host tests and VM boot, keyboard, disk-integrity and disposable update transaction gates passed for this commit.'
+            echo
+            echo '**Live USB only.** Physical laptop boot, production installation, Secure Boot, authenticated OTA, networking and GPU acceleration remain unqualified.'
+            echo
+            echo 'Laptop artifact: liam-os-LIVE-USB-HARDWARE-TEST-x86_64'
+            echo 'Flash only liam_os_x86_64_usb.img to a dedicated spare USB drive after verifying SHA256SUMS.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload live-only USB image (the only laptop test artifact)
+        if: github.ref == 'refs/heads/Production' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: liam-os-LIVE-USB-HARDWARE-TEST-x86_64-${{ github.sha }}
+          path: dist/live-hardware-test/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload unsigned experimental update candidate (developer test only)
         if: github.ref == 'refs/heads/Production' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -42,17 +68,15 @@ jobs:
             dist/update-candidate/candidate.json
           if-no-files-found: error
           retention-days: 30
-      - name: Upload tested live image (not production-certified)
+      - name: Upload VM-only artifacts (never flash to physical disks)
         if: github.ref == 'refs/heads/Production' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: liam-os-experimental-x86_64-${{ github.sha }}
+          name: liam-os-VM-ONLY-x86_64-${{ github.sha }}
           path: |
             dist/liam_os_x86_64.iso
-            dist/liam_os_x86_64_usb.img
             dist/liam_os_x86_64_installed.img
-            dist/liam_os_x86_64_hardware_profile.txt
             dist/liam_os_x86_64_release.txt
-            dist/SHA256SUMS
+            dist/VM-SHA256SUMS
           if-no-files-found: error
           retention-days: 30

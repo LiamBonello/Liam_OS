@@ -58,6 +58,7 @@ const struct x86_64_nvme_state *x86_64_nvme_get_state(void);
 u32 x86_64_nvme_read_sector(struct x86_64_nvme_state *state,
                             u64 lba,
                             void *buffer);
+u32 x86_64_nvme_flush(struct x86_64_nvme_state *state);
 u32 x86_64_nvme_write_sector(struct x86_64_nvme_state *state,
                              u64 lba,
                              const void *buffer);

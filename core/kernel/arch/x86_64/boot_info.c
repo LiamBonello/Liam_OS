@@ -143,7 +143,14 @@ static void parse_storage_options(const char *line, u32 size, struct x86_64_boot
         if (options > 1U) return;
     }
     if (options != 1U) return;
+#ifdef LIAM_ALLOW_DISPOSABLE_STORAGE_SMOKE
     summary->storage_smoke_requested = smoke_requested;
+#else
+    /* The distributed kernel can never enable diagnostic disk writes by
+       editing a GRUB command line. Only the separately linked VM kernel can. */
+    (void)smoke_requested;
+    summary->storage_smoke_requested = 0U;
+#endif
     summary->installed_root_requested = root_requested;
     if (root_requested) for (u32 i = 0; i < 16U; ++i) summary->installed_root_guid[i] = root_guid[i];
 }

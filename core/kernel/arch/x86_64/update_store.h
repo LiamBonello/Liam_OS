@@ -7,7 +7,8 @@
  * verified bounded partition, authenticate metadata with a pinned trust root,
  * protect the sequence externally, supply trusted time/actual boot identity,
  * and guarantee flush + uncached readback semantics. All current callers are
- * disposable RAM/regular-file tests. Never call it on a live or laptop disk. */
+ * disposable RAM/regular-file tests and explicitly marked VM fixtures.
+ * Never call it on a live or laptop disk. */
 struct x86_64_update_io {
     void *context;
     u64 sector_count;
@@ -40,5 +41,7 @@ u32 x86_64_update_store_select(const struct x86_64_update_io *io,
                               u32 *slot, struct x86_64_update_record *record);
 u32 x86_64_update_store_confirm(const struct x86_64_update_io *io, u32 slot,
                                const struct x86_64_update_record *trusted_running);
+/* Destructive test lifecycle, only for isolated blank test fixtures. */
+u32 x86_64_update_store_fixture_test(const struct x86_64_update_io *io);
 u32 x86_64_update_store_selftest(void);
 #endif

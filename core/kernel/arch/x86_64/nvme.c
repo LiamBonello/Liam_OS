@@ -20,6 +20,7 @@
 #define X86_64_NVME_ADMIN_IDENTIFY 0x06U
 #define X86_64_NVME_ADMIN_CREATE_IO_SQ 0x01U
 #define X86_64_NVME_ADMIN_CREATE_IO_CQ 0x05U
+#define X86_64_NVME_IO_FLUSH 0x00U
 #define X86_64_NVME_IO_WRITE 0x01U
 #define X86_64_NVME_IO_READ 0x02U
 #define X86_64_NVME_ADMIN_QUEUE_ENTRIES 16U
@@ -280,6 +281,7 @@ static u32 wait_for_completion(struct x86_64_nvme_state *state,
         struct x86_64_nvme_completion *completion = &cq[*cq_head];
         if (((u32)completion->status & 1U) == *cq_phase) {
             u32 ok = ((completion->cid == command_id) &&
+                      (completion->sq_id == queue_id) &&
                       (completion_success(completion) != 0U)) ? 1U : 0U;
             *cq_head = (*cq_head + 1U) % entries;
             if (*cq_head == 0U) {
@@ -593,11 +595,27 @@ u32 x86_64_nvme_read_sector(struct x86_64_nvme_state *state,
 
     clear_bytes((void *)state->dma_page, X86_64_PAGE_SIZE);
     if (submit_sector_io(state, active_nvme_storage, lba, X86_64_NVME_IO_READ) == 0U) {
+        state->driver_ready=0U;
         return 0U;
     }
 
     copy_bytes(buffer, (const void *)state->dma_page, X86_64_NVME_SECTOR_BYTES);
     return 1U;
+}
+
+/* Namespace-specific non-data Flush. Not reachable from read-only boots. */
+u32 x86_64_nvme_flush(struct x86_64_nvme_state *state)
+{
+    struct x86_64_nvme_command command;
+    if (!state || !state->diagnostic_writes_allowed || !state->write_pattern_ok ||
+        !state->driver_ready || !state->namespace_ready || !state->io_queues_ready ||
+        active_nvme_state!=state || !active_nvme_storage) return 0U;
+    clear_bytes(&command,sizeof(command));
+    command.opcode=X86_64_NVME_IO_FLUSH;
+    command.nsid=state->namespace_id;
+    if (submit_io_command(state,active_nvme_storage,&command)) return 1U;
+    state->driver_ready=0U;
+    return 0U;
 }
 
 u32 x86_64_nvme_write_sector(struct x86_64_nvme_state *state,
@@ -615,7 +633,9 @@ u32 x86_64_nvme_write_sector(struct x86_64_nvme_state *state,
     }
 
     copy_bytes((void *)state->dma_page, buffer, X86_64_NVME_SECTOR_BYTES);
-    return submit_sector_io(state, active_nvme_storage, lba, X86_64_NVME_IO_WRITE);
+    if (submit_sector_io(state, active_nvme_storage, lba, X86_64_NVME_IO_WRITE)) return 1U;
+    state->driver_ready=0U;
+    return 0U;
 }
 
 void x86_64_nvme_publish_state(const struct x86_64_nvme_state *state)

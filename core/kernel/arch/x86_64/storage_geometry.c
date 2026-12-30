@@ -33,6 +33,13 @@ u64 x86_64_ata_identify_sectors(const u8 *identify, usize size)
     return sectors <= (1ULL << 48U) ? sectors : 0U;
 }
 
+u32 x86_64_ata_flush_ext_supported(const u8 *identify, usize size)
+{
+    /* IDENTIFY word 83: support bit 13, validity bits 15:14. */
+    return x86_64_ata_identify_sectors(identify,size) != 0U &&
+           (le16(identify+83U*2U)&0xe000U)==0x6000U;
+}
+
 u64 x86_64_nvme_identify_sectors(const u8 *identify, usize size)
 {
     if (identify == 0 || size != 4096U) return 0U;

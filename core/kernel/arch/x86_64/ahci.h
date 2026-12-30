@@ -24,6 +24,7 @@ struct x86_64_ahci_state {
     u32 first_device_signature;
     u32 first_device_status;
     u64 sector_count;
+    u32 flush_ext_supported;
     u32 command_buffers_allocated;
     u64 command_list_page;
     u64 received_fis_page;
@@ -62,6 +63,7 @@ u32 x86_64_ahci_read_sector(struct x86_64_ahci_state *state,
                             const struct x86_64_storage_hw_state *storage,
                             u64 lba,
                             void *buffer);
+u32 x86_64_ahci_flush(struct x86_64_ahci_state *state, const struct x86_64_storage_hw_state *storage);
 u32 x86_64_ahci_write_sector(struct x86_64_ahci_state *state,
                              const struct x86_64_storage_hw_state *storage,
                              u64 lba,

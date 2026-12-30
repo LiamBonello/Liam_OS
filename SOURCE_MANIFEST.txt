@@ -1,5 +1,4 @@
 ./.github/workflows/core-x86_64-safety.yml
-./.github/workflows/live-usb-hardware.yml
 ./.gitignore
 ./Makefile
 ./README.md
@@ -151,6 +150,7 @@
 ./scripts/ovmf-pair.sh
 ./scripts/package-source.sh
 ./scripts/print-x86_64-hardware-profile.sh
+./scripts/vm-update-fixture.py
 ./tests/display_safety.c
 ./tests/gpt_image_check.c
 ./tests/gpt_image_fixture.py
@@ -164,4 +164,5 @@
 ./tests/update_lab.py
 ./tests/update_store.c
 ./tests/vm_diagnostics.py
+./tests/vm_update_fixture.py
 ./v3_dbg.obj

@@ -156,6 +156,33 @@ u32 x86_64_block_register_device(u32 id,
     return 1U;
 }
 
+u32 x86_64_block_register_flush(u32 id, x86_64_block_flush_fn flush)
+{
+    struct x86_64_block_device *device = find_device(id);
+    if (!device || !device->write_supported || !flush || device->flush) return 0U;
+    device->flush = flush;
+    return 1U;
+}
+
+u32 x86_64_block_flush(u32 id)
+{
+    struct x86_64_block_device *device = find_device(id);
+    if (!device || !device->write_supported || !device->flush) return 0U;
+    if (!device->flush(device->context)) {
+        /* Failed durability acknowledgement: cached content is not evidence. */
+        for (u32 i=0; i<X86_64_BLOCK_CACHE_ENTRIES; ++i)
+            if (block_cache[i].valid && block_cache[i].device_id==id)
+                block_cache[i].valid=block_cache[i].dirty=0U;
+        refresh_cache_counters();
+        return 0U;
+    }
+    for (u32 i=0; i<X86_64_BLOCK_CACHE_ENTRIES; ++i)
+        if (block_cache[i].valid && block_cache[i].device_id==id)
+            block_cache[i].dirty=0U;
+    refresh_cache_counters();
+    return 1U;
+}
+
 u32 x86_64_block_device_geometry(u32 id, u64 *sector_count, u32 *write_supported)
 {
     struct x86_64_block_device *device = find_device(id);
@@ -204,6 +231,27 @@ u32 x86_64_block_read_sector(u32 id, u64 lba, void *buffer)
     return 1U;
 }
 
+u32 x86_64_block_read_sector_uncached(u32 id, u64 lba, void *buffer)
+{
+    struct x86_64_block_device *device = find_device(id);
+    struct x86_64_block_cache_entry *entry;
+    block_state.read_requests++;
+    if (!device || !buffer || lba>=device->sector_count || !device->read_sector) return 0U;
+    entry=find_cache_entry(id,lba);
+    /* Never satisfy verification reads from the software cache, even on failure. */
+    if (entry) {
+        entry->valid=entry->dirty=0U;
+        refresh_cache_counters();
+    }
+    block_state.cache_read_misses++;
+    if (!device->read_sector(device->context,lba,buffer)) return 0U;
+    update_cache_entry(id,lba,buffer,0U);
+    block_state.read_sectors++;
+    block_state.read_ok=1U;
+    block_state.driver_ready=1U;
+    return 1U;
+}
+
 u32 x86_64_block_write_sector(u32 id, u64 lba, const void *buffer)
 {
     struct x86_64_block_device *device = find_device(id);
@@ -219,6 +267,9 @@ u32 x86_64_block_write_sector(u32 id, u64 lba, const void *buffer)
     }
 
     if (device->write_sector(device->context, lba, buffer) == 0U) {
+        struct x86_64_block_cache_entry *entry=find_cache_entry(id,lba);
+        if (entry) entry->valid=entry->dirty=0U;
+        refresh_cache_counters();
         return 0U;
     }
 

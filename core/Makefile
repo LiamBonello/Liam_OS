@@ -59,6 +59,10 @@ X86_64_UPDATE_JOURNAL_OBJ := $(X86_64_BUILD_DIR)/kernel/arch/x86_64/update_journ
 X86_64_UPDATE_STORE_OBJ := $(X86_64_BUILD_DIR)/kernel/arch/x86_64/update_store.o
 X86_64_CONSOLE_OBJ := $(X86_64_BUILD_DIR)/kernel/arch/x86_64/console.o
 X86_64_BOOT_INFO_OBJ := $(X86_64_BUILD_DIR)/kernel/arch/x86_64/boot_info.o
+X86_64_SMOKE_BOOT_INFO_OBJ := $(X86_64_BUILD_DIR)/kernel/arch/x86_64/boot_info_storage_smoke.o
+X86_64_SMOKE_KERNEL := $(X86_64_BUILD_DIR)/kernel-storage-smoke.elf
+X86_64_SMOKE_ISO := $(X86_64_BUILD_DIR)/liam_os_x86_64_storage_smoke.iso
+X86_64_SMOKE_ISO_DIR := $(X86_64_BUILD_DIR)/iso-storage-smoke
 X86_64_BOOT_CONTEXT_OBJ := $(X86_64_BUILD_DIR)/kernel/arch/x86_64/boot_context.o
 X86_64_CPUID_OBJ := $(X86_64_BUILD_DIR)/kernel/arch/x86_64/cpuid.o
 X86_64_ACPI_OBJ := $(X86_64_BUILD_DIR)/kernel/arch/x86_64/acpi.o
@@ -111,7 +115,7 @@ X86_64_USERLAND_LDFLAGS := -nostdlib -m elf_x86_64
 QEMU_x86_64 := qemu-system-x86_64
 
 .DEFAULT_GOAL := all
-.PHONY: all clean run run-debug debug check-tools x86_64-info x86_64-check-tools x86_64-iso-check-tools x86_64-run-check-tools x86_64-kernel x86_64-iso x86_64-usb-image x86_64-run x86_64-run-gui x86_64-run-usb x86_64-smoke x86_64-exception-test-iso x86_64-exception-test-run
+.PHONY: all clean run run-debug debug check-tools x86_64-info x86_64-check-tools x86_64-iso-check-tools x86_64-run-check-tools x86_64-kernel x86_64-iso x86_64-usb-image x86_64-run x86_64-run-gui x86_64-run-usb x86_64-smoke x86_64-exception-test-iso x86_64-exception-test-run x86_64-storage-smoke-iso
 
 all: x86_64-iso
 debug: x86_64-kernel
@@ -336,6 +340,10 @@ $(X86_64_BOOT_INFO_OBJ): kernel/arch/x86_64/boot_info.c | $(X86_64_BUILD_DIR)
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_x86_64) -c $< -o $@
 
+$(X86_64_SMOKE_BOOT_INFO_OBJ): kernel/arch/x86_64/boot_info.c | $(X86_64_BUILD_DIR)
+	mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_x86_64) -DLIAM_ALLOW_DISPOSABLE_STORAGE_SMOKE -c $< -o $@
+
 $(X86_64_BOOT_CONTEXT_OBJ): kernel/arch/x86_64/boot_context.c | $(X86_64_BUILD_DIR)
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_x86_64) -c $< -o $@
@@ -464,6 +472,21 @@ $(X86_64_KERNEL): $(X86_64_BOOT_OBJ) linker.x86_64.ld | $(X86_64_BUILD_DIR)
 	$(LD) $(LDFLAGS_x86_64) $(X86_64_BOOT_OBJ) -o $@
 	$(GRUB_FILE) --is-x86-multiboot2 $@
 
+# Unlike the distributed kernel, the test-only kernel accepts the exact
+# destructive diagnostic token. Never expose this ISO as a release artifact.
+x86_64-storage-smoke-iso: x86_64-iso-check-tools $(X86_64_SMOKE_ISO)
+
+$(X86_64_SMOKE_KERNEL): $(filter-out $(X86_64_BOOT_INFO_OBJ),$(X86_64_BOOT_OBJ)) $(X86_64_SMOKE_BOOT_INFO_OBJ) linker.x86_64.ld | $(X86_64_BUILD_DIR)
+	$(LD) $(LDFLAGS_x86_64) $(filter-out $(X86_64_BOOT_INFO_OBJ),$(X86_64_BOOT_OBJ)) $(X86_64_SMOKE_BOOT_INFO_OBJ) -o $@
+	$(GRUB_FILE) --is-x86-multiboot2 $@
+
+$(X86_64_SMOKE_ISO): $(X86_64_SMOKE_KERNEL) boot/grub-x86_64-storage-smoke.cfg
+	rm -rf $(X86_64_SMOKE_ISO_DIR)
+	mkdir -p $(X86_64_SMOKE_ISO_DIR)/boot/grub
+	cp $(X86_64_SMOKE_KERNEL) $(X86_64_SMOKE_ISO_DIR)/boot/kernel.elf
+	cp boot/grub-x86_64-storage-smoke.cfg $(X86_64_SMOKE_ISO_DIR)/boot/grub/grub.cfg
+	grub-mkrescue -o $@ $(X86_64_SMOKE_ISO_DIR)
+
 $(X86_64_ISO): $(X86_64_KERNEL) $(X86_64_GRUB_CFG)
 	rm -rf $(X86_64_ISO_DIR)
 	mkdir -p $(X86_64_ISO_DIR)/boot/grub
@@ -485,4 +508,4 @@ clean:
 	rm -rf $(BUILD_DIR)
 
 # Rebuild C objects when shared headers (including ABI structs) change.
--include $(X86_64_BOOT_OBJ:.o=.d)
+-include $(X86_64_BOOT_OBJ:.o=.d) $(X86_64_SMOKE_BOOT_INFO_OBJ:.o=.d)

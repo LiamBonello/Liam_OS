@@ -31,3 +31,14 @@ touchpad; CPU/RAM; read-only disk identification; Ethernet/Wi-Fi and audio;
 power management; accelerated graphics; disposable VM install/update/rollback;
 then dedicated hardware installation with recovery. No claim of support for
 every peripheral, GPU, Windows application or game is made.
+
+
+## First native live retest
+
+Only use the live hardware-test artifact of the exact successful Production
+workflow, on a dedicated spare test machine or with valuable disks disconnected.
+Do not flash the installed VM image. Record whether the default UEFI shell
+appears, whether the built-in keyboard can type `version` and Enter, and whether
+the compatibility display menu starts if the default display does not.
+A successful live shell is a hardware bring-up milestone, not approval to erase
+the NVMe or an assertion that Windows/Linux applications work.

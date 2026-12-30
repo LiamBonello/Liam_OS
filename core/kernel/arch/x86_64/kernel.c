@@ -125,6 +125,64 @@ static u32 nvme_block_write_sector(void *context, u64 lba, const void *buffer)
     return x86_64_nvme_write_sector(nvme_context->nvme, lba, buffer);
 }
 
+/* Diagnostic-only fixture binding. The live/installed images never call this.
+ * Exact geometry + full sentinel + blank target-sector checks + a four-sector
+ * allowlist keep this test isolated from LiamFS and the rest of the disk.
+ * This is not a physical installer or authorization mechanism. */
+#define UPDATE_FIXTURE_BASE 2048ULL
+#define UPDATE_FIXTURE_DISK_SECTORS (80ULL*1024ULL*1024ULL/512ULL)
+static const char update_fixture_marker[]="LIAM-VM-UPDATE-FIXTURE-ONLY-v1";
+struct update_fixture_context { u32 device; };
+static u32 fixture_allowed(u64 lba)
+{
+    return lba<2 || lba==X86_64_UPDATE_CONTROL_SECTORS ||
+           lba==X86_64_UPDATE_CONTROL_SECTORS+X86_64_UPDATE_SLOT_SECTORS;
+}
+static u32 fixture_read(void *ctx,u64 lba,void *buffer)
+{
+    struct update_fixture_context *f=ctx;
+    return f && fixture_allowed(lba) &&
+           x86_64_block_read_sector_uncached(f->device,UPDATE_FIXTURE_BASE+lba,buffer);
+}
+static u32 fixture_write(void *ctx,u64 lba,const void *buffer)
+{
+    struct update_fixture_context *f=ctx;
+    return f && fixture_allowed(lba) &&
+           x86_64_block_write_sector(f->device,UPDATE_FIXTURE_BASE+lba,buffer);
+}
+static u32 fixture_flush(void *ctx)
+{
+    struct update_fixture_context *f=ctx;
+    return f && x86_64_block_flush(f->device);
+}
+static u32 run_update_device_fixture(u32 id)
+{
+    u64 sectors;
+    u32 writable;
+    u8 marker[X86_64_BLOCK_SECTOR_SIZE];
+    if (!x86_64_block_device_geometry(id,&sectors,&writable) || !writable ||
+        sectors!=UPDATE_FIXTURE_DISK_SECTORS ||
+        !x86_64_block_read_sector_uncached(id,UPDATE_FIXTURE_BASE-1,marker)) return 0U;
+    for (u32 i=0;i<sizeof(marker);++i)
+        if (marker[i]!=(i<sizeof(update_fixture_marker)?(u8)update_fixture_marker[i]:0U)) return 0U;
+    /* Fail before any write if the transport cannot acknowledge a flush. */
+    if (!x86_64_block_flush(id)) return 0U;
+    struct update_fixture_context context={id};
+    struct x86_64_update_io io={&context,X86_64_UPDATE_REGION_SECTORS,
+                                fixture_read,fixture_write,fixture_flush};
+    return x86_64_update_store_fixture_test(&io);
+}
+static u32 ahci_block_flush(void *ctx)
+{
+    struct x86_64_ahci_block_context *c=ctx;
+    return c && x86_64_ahci_flush(c->ahci,c->storage);
+}
+static u32 nvme_block_flush(void *ctx)
+{
+    struct x86_64_nvme_block_context *c=ctx;
+    return c && x86_64_nvme_flush(c->nvme);
+}
+
 static void report_nvme_state(const struct x86_64_nvme_state *state)
 {
     x86_64_serial_write_line("x86_64 NVMe probe online");
@@ -912,6 +970,8 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
                                            &ahci_block_context,
                                            ahci_block_read_sector,
                                            disposable_smoke ? ahci_block_write_sector : 0);
+        if (disposable_smoke && ahci_state.flush_ext_supported)
+            (void)x86_64_block_register_flush(0U,ahci_block_flush);
         (void)x86_64_block_read_sector(0U, 0ULL, block_smoke_sector);
         (void)x86_64_block_read_sector(0U, 0ULL, block_smoke_sector);
     }
@@ -925,6 +985,8 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
                                          &nvme_block_context,
                                          nvme_block_read_sector,
                                          disposable_smoke ? nvme_block_write_sector : 0);
+        if (disposable_smoke)
+            (void)x86_64_block_register_flush(1U,nvme_block_flush);
     }
     block_state = *x86_64_block_get_state();
     storage_hw_state.block_driver_ready = block_state.driver_ready;
@@ -949,6 +1011,10 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
              (persistent_etc_ready != 0U) &&
              (persistent_config_ready != 0U) &&
              (persistent_config_matches(persistent_config, (u32)(sizeof(persistent_config) - 1U)) != 0U)) ? 1U : 0U;
+    }
+    if (disposable_smoke) {
+        x86_64_serial_write_u32("AHCI durable update fixture: ",run_update_device_fixture(0U));
+        x86_64_serial_write_u32("NVMe durable update fixture: ",run_update_device_fixture(1U));
     }
     block_state = *x86_64_block_get_state();
     storage_hw_state.block_driver_ready = block_state.driver_ready;

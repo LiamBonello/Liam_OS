@@ -9,9 +9,15 @@
 
 #define SECTOR_COUNT 128U
 #define BOOT_MAGIC 0x36D76289U
+#ifdef LIAM_ALLOW_DISPOSABLE_STORAGE_SMOKE
+#define SMOKE_ACCEPTED 1U
+#else
+#define SMOKE_ACCEPTED 0U
+#endif
 
 static u8 disk[SECTOR_COUNT][X86_64_BLOCK_SECTOR_SIZE];
 static u32 writes;
+static u32 flushes, flush_fails;
 static u32 fail_read_lba;
 static union {
     u64 alignment;
@@ -68,6 +74,13 @@ static u32 write_sector(void *context, u64 lba, const void *buffer)
     return 1U;
 }
 
+static u32 flush_device(void *context)
+{
+    (void)context;
+    ++flushes;
+    return !flush_fails;
+}
+
 static void initialize_block(void)
 {
     struct x86_64_block_state state;
@@ -91,8 +104,8 @@ int main(void)
     struct x86_64_liamfs_state state;
 
     assert(parse_storage_flag("liam.x86_64.shell=interactive", 0U) == 0U);
-    assert(parse_storage_flag("liam.x86_64.storage=disposable-smoke", 0U) == 1U);
-    assert(parse_storage_flag("liam.x86_64.shell=interactive liam.x86_64.storage=disposable-smoke", 0U) == 1U);
+    assert(parse_storage_flag("liam.x86_64.storage=disposable-smoke", 0U) == SMOKE_ACCEPTED);
+    assert(parse_storage_flag("liam.x86_64.shell=interactive liam.x86_64.storage=disposable-smoke", 0U) == SMOKE_ACCEPTED);
     assert(parse_storage_flag("not-liam.x86_64.storage=disposable-smoke", 0U) == 0U);
     assert(parse_storage_flag("liam.x86_64.storage=disposable-smoke-no", 0U) == 0U);
     assert(parse_storage_flag("liam.x86_64.storage=disposable-smoke", 1U) == 0U);
@@ -112,6 +125,34 @@ int main(void)
     flags = parse_boot_flags("liam.x86_64.storage=disposable-smoke liam.x86_64.storage=disposable-smoke", 0U);
     assert(!flags.storage_smoke_requested);
 
+    reset_disk();
+    u8 fresh[X86_64_BLOCK_SECTOR_SIZE]={0};
+    assert(!x86_64_block_flush(0U));
+    assert(!x86_64_block_register_flush(0U,NULL));
+    assert(x86_64_block_register_flush(0U,flush_device));
+    assert(!x86_64_block_register_flush(0U,flush_device));
+    assert(x86_64_block_register_device(1U,512U,SECTOR_COUNT,0U,NULL,read_sector,NULL));
+    assert(!x86_64_block_register_flush(1U,flush_device));
+    assert(!x86_64_block_flush(1U) && flushes==0U);
+    assert(x86_64_block_read_sector(0U,2U,fresh) && fresh[0]==0U);
+    disk[2][0]=42U;
+    assert(x86_64_block_read_sector(0U,2U,fresh) && fresh[0]==0U);
+    assert(x86_64_block_read_sector_uncached(0U,2U,fresh) && fresh[0]==42U);
+    fail_read_lba=2U;
+    assert(!x86_64_block_read_sector_uncached(0U,2U,fresh));
+    assert(!x86_64_block_read_sector(0U,2U,fresh));
+    fail_read_lba=SECTOR_COUNT;
+    assert(!x86_64_block_read_sector_uncached(0U,SECTOR_COUNT,fresh));
+    assert(!x86_64_block_read_sector_uncached(0U,~0ULL,fresh));
+    assert(x86_64_block_write_sector(0U,2U,fresh));
+    assert(x86_64_block_get_state()->cache_dirty_entries==1U);
+    assert(x86_64_block_flush(0U) && flushes==1U);
+    assert(x86_64_block_get_state()->cache_dirty_entries==0U);
+    assert(x86_64_block_write_sector(0U,2U,fresh));
+    flush_fails=1U;
+    assert(!x86_64_block_flush(0U) && flushes==2U);
+    assert(x86_64_block_get_state()->cache_valid_entries==0U);
+    flush_fails=0U;
     reset_disk();
     assert(!x86_64_block_register_device(1U, 4096U, SECTOR_COUNT, 1U, NULL, read_sector, write_sector));
     assert(!x86_64_block_register_device(0U, 512U, SECTOR_COUNT, 1U, NULL, read_sector, write_sector));

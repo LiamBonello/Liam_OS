@@ -80,3 +80,16 @@ engine now stage, verify and commit records on private RAM and regular-file
 test backends. Simulated volatile-cache loss and interrupted callbacks exercise
 recovery; native boot runs the private RAM lifecycle. Physical AHCI/NVMe
 write/flush integration, verified boot and authenticity remain release gates.
+
+
+## Disposable-device transaction follow-up
+
+The storage diagnostic kernel and standard kernel are now linked separately.
+The standard kernel refuses the destructive storage token. A single Production
+workflow gates boot/test artifacts and includes a marked VM-only transaction
+against AHCI and NVMe with actual command-level flush and software-cache bypass.
+The test verifies the exact final journal and payload bytes and untouched
+sectors independently on the host. This extends the RAM and regular-file
+test coverage, not the supported physical installation surface.
+Native secure boot, authenticated OTA transport and real desktop hardware
+drivers remain release blockers.

@@ -5,10 +5,17 @@ The Production branch is the authoritative source. Live USB and ordinary ISO boo
 
 ## GitHub workflow
 
-Every push to Production runs Core x86_64 safety and boot. It builds from source,
+Every push to Production runs the single **Liam OS Production - native boot and laptop live qualification** workflow. It builds from source,
 runs the host, disposable BIOS, UEFI, negative disk-write, installed-image and raw
 UEFI USB boot tests, computes SHA-256 checksums, and uploads an experimental
-artifact only when the checks pass. The artifact name identifies the exact SHA.
+artifacts only when the checks pass. The artifact name identifies the exact SHA.
+For the laptop, download only the archive named
+`liam-os-LIVE-USB-HARDWARE-TEST-x86_64-<commit>`, extract it, verify its
+`SHA256SUMS`, and write its `liam_os_x86_64_usb.img` to a dedicated spare USB.
+Do not flash the VM-only or unsigned update artifacts. The separately linked
+disposable kernel is never uploaded. The standard kernel refuses its destructive
+boot token; CI checks that both normal and token-injected boots preserve the
+complete bytes of attached virtual disks.
 No production-certified GitHub release is automatically published.
 
 On a Linux host with the dependencies listed in the workflow, run:
@@ -58,7 +65,7 @@ See [the update system design and test instructions](system-updates.md). Product
 runs signed update safety tests and, only after the actual boot and disk-integrity
 gates succeed, produces a separate **unsigned** kernel update candidate. No signing
 key is configured and the native Settings application reports updates unavailable.
-The host lab simulates an inactive-slot transaction; the native kernel has a tested journal and transaction engine on disposable RAM/regular-file backends, plus read-only installed-image inspection. Actual boot selection and physical writes are disabled. Neither installs to a real disk.
+The host lab simulates an inactive-slot transaction; the native kernel has a tested journal and transaction engine on disposable RAM/regular-file backends, plus read-only installed-image inspection. The same transaction lifecycle now exercises AHCI and NVMe write/flush/readback in explicitly marked VM fixtures, not the live or installed image. Actual boot selection and physical writes are disabled. Neither installs to a real disk.
 
 The first physical installation must reserve update slots and preserve user data
 from the outset. Native write safety, protected boot state, actual boot-health

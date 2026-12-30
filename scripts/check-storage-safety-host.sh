@@ -12,6 +12,12 @@ ARCH="$ROOT/core/kernel/arch/x86_64"
   -I"$ARCH" "$ROOT/tests/storage_safety.c" \
   "$ARCH/boot_info.c" "$ARCH/block.c" "$ARCH/liamfs.c" "$ARCH/gpt.c" \
   -o "$WORK/storage-safety"
+# Compile the production parser and the explicitly isolated test parser.
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fno-pie -no-pie \
+  -DLIAM_ALLOW_DISPOSABLE_STORAGE_SMOKE -I"$ARCH" "$ROOT/tests/storage_safety.c" \
+  "$ARCH/boot_info.c" "$ARCH/block.c" "$ARCH/liamfs.c" "$ARCH/gpt.c" \
+  -o "$WORK/storage-smoke-safety"
+"$WORK/storage-smoke-safety"
 "$WORK/storage-safety"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -I"$ARCH" \
   "$ROOT/tests/storage_geometry.c" "$ARCH/storage_geometry.c" -o "$WORK/storage-geometry"

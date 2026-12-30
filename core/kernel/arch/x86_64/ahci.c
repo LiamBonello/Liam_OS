@@ -22,6 +22,7 @@
 #define X86_64_AHCI_TFD_STS_BSY (1U << 7U)
 #define X86_64_AHCI_PxIS_TFES (1U << 30U)
 #define X86_64_AHCI_FIS_TYPE_REG_H2D 0x27U
+#define X86_64_AHCI_ATA_CMD_FLUSH_EXT 0xEAU
 #define X86_64_AHCI_ATA_CMD_IDENTIFY 0xECU
 #define X86_64_AHCI_ATA_CMD_READ_DMA_EXT 0x25U
 #define X86_64_AHCI_ATA_CMD_WRITE_DMA_EXT 0x35U
@@ -132,6 +133,7 @@ static void clear_ahci_state(struct x86_64_ahci_state *state)
     state->first_device_signature = 0U;
     state->first_device_status = 0U;
     state->sector_count = 0ULL;
+    state->flush_ext_supported = 0U;
     state->command_buffers_allocated = 0U;
     state->command_list_page = 0ULL;
     state->received_fis_page = 0ULL;
@@ -521,6 +523,8 @@ static u32 identify_device(struct x86_64_ahci_state *state,
     if (state->read_sector_ready == 0U || state->read_error != 0U) return 0U;
     state->sector_count = x86_64_ata_identify_sectors(
         (const u8 *)state->dma_buffer_page, X86_64_AHCI_SECTOR_BYTES);
+    state->flush_ext_supported=x86_64_ata_flush_ext_supported(
+        (const u8 *)state->dma_buffer_page,X86_64_AHCI_SECTOR_BYTES);
     return state->sector_count > X86_64_AHCI_WRITE_SMOKE_LBA;
 }
 
@@ -597,11 +601,50 @@ u32 x86_64_ahci_read_sector(struct x86_64_ahci_state *state,
     prepare_dma_ext_command(state, lba, X86_64_AHCI_ATA_CMD_READ_DMA_EXT, 0U);
     issue_dma_ext_command(state, storage, 0U);
     if ((state->read_sector_ready == 0U) || (state->read_error != 0U)) {
+        state->driver_ready = state->command_engine_ready = 0U;
         return 0U;
     }
 
     copy_bytes(buffer, (const void *)state->dma_buffer_page, X86_64_AHCI_SECTOR_BYTES);
     return 1U;
+}
+
+/* Non-data FLUSH CACHE EXT command. This path is deliberately restricted to
+ * the disposable smoke mode; a timeout poisons the engine rather than
+ * allowing new DMA commands to reuse potentially live command buffers. */
+u32 x86_64_ahci_flush(struct x86_64_ahci_state *state,
+                        const struct x86_64_storage_hw_state *storage)
+{
+    if (!state || !storage || !state->diagnostic_writes_allowed ||
+        !state->driver_ready || !state->write_pattern_ok ||
+        !state->command_engine_ready || !state->flush_ext_supported) return 0U;
+    struct x86_64_ahci_port_registers *port=selected_port_regs(state,storage);
+    if (port->ci || port->sact ||
+        (port->tfd&(X86_64_AHCI_TFD_STS_BSY|X86_64_AHCI_TFD_STS_DRQ))) goto fail;
+    clear_page(state->command_list_page);
+    clear_page(state->command_table_page);
+    struct x86_64_ahci_command_header *header=(void *)state->command_list_page;
+    u8 *table=(void *)state->command_table_page;
+    header[0].flags=X86_64_AHCI_COMMAND_HEADER_CFL_DWORDS;
+    header[0].ctba=lower32(state->command_table_page);
+    header[0].ctbau=upper32(state->command_table_page);
+    /* No PRDT or DMA buffer, write bit clear. */
+    table[0]=X86_64_AHCI_FIS_TYPE_REG_H2D;
+    table[1]=0x80U;
+    table[2]=X86_64_AHCI_ATA_CMD_FLUSH_EXT;
+    port->is=0xffffffffU;
+    port->serr=0xffffffffU;
+    __asm__ volatile ("" ::: "memory");
+    port->ci=1U;
+    for (u32 i=0; i<X86_64_AHCI_COMMAND_SPIN_LIMIT; ++i) {
+        if ((port->is&X86_64_AHCI_PxIS_TFES) || (port->tfd&X86_64_AHCI_TFD_STS_ERR)) break;
+        if (!(port->ci&1U) && !(port->tfd&(X86_64_AHCI_TFD_STS_BSY|X86_64_AHCI_TFD_STS_DRQ))) return 1U;
+        __asm__ volatile ("pause");
+    }
+fail:
+    state->driver_ready=0U;
+    state->command_engine_ready=0U;
+    return 0U;
 }
 
 u32 x86_64_ahci_write_sector(struct x86_64_ahci_state *state,
@@ -623,6 +666,7 @@ u32 x86_64_ahci_write_sector(struct x86_64_ahci_state *state,
     prepare_dma_ext_command(state, lba, X86_64_AHCI_ATA_CMD_WRITE_DMA_EXT, 1U);
     issue_dma_ext_command(state, storage, 1U);
     if ((state->write_sector_ready == 0U) || (state->write_error != 0U)) {
+        state->driver_ready = state->command_engine_ready = 0U;
         return 0U;
     }
 

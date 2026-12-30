@@ -24,5 +24,9 @@ The 32-bit Multiboot2 entry stub needed to enter x86-64 long mode is retained.
 metadata/integrity code, A/B journal policy and native transaction engine
 on disposable RAM and regular-file backends. The installed VM image reserves
 two empty system slots separate from the root, with read-only journal inspection.
-GitHub Actions also checks the actual native kernel boot.
+GitHub Actions runs one Production qualification workflow. It also checks
+the actual native boot and a separate, destructive VM-only kernel with marked
+AHCI/NVMe fixtures, flush and cache-bypassing reads and exact disk-byte checks.
+The normal distributed kernel cannot enable destructive diagnostics by a
+boot command-line option. The sole laptop test artifact is the live USB.
 A passing experimental build is not permission to install onto a real laptop.

@@ -17,6 +17,12 @@ int main(void)
     put16(ata+106U*2U, 0x6003U); /* 512e is still a 512-byte logical device. */
     put64(ata+100U*2U, 0x123456789ULL);
     assert(x86_64_ata_identify_sectors(ata, sizeof(ata)) == 0x123456789ULL);
+    assert(!x86_64_ata_flush_ext_supported(ata,sizeof(ata)));
+    put16(ata+83U*2U,0x6400U);
+    assert(x86_64_ata_flush_ext_supported(ata,sizeof(ata)));
+    put16(ata+83U*2U,0xe400U);
+    assert(!x86_64_ata_flush_ext_supported(ata,sizeof(ata)));
+    put16(ata+83U*2U,0x4400U);
     put16(ata+106U*2U, 0x5000U);
     assert(!x86_64_ata_identify_sectors(ata, sizeof(ata))); /* 4Kn */
     put16(ata+106U*2U, 0x4000U);
