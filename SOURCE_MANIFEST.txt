@@ -82,6 +82,8 @@
 ./core/kernel/arch/x86_64/tss.c
 ./core/kernel/arch/x86_64/tss.h
 ./core/kernel/arch/x86_64/types.h
+./core/kernel/arch/x86_64/update_journal.c
+./core/kernel/arch/x86_64/update_journal.h
 ./core/kernel/arch/x86_64/update_manifest.c
 ./core/kernel/arch/x86_64/update_manifest.h
 ./core/kernel/arch/x86_64/user_access.h
@@ -132,6 +134,7 @@
 ./scripts/check-memory-safety-host.sh
 ./scripts/check-production-readiness.sh
 ./scripts/check-storage-safety-host.sh
+./scripts/check-update-journal-host.sh
 ./scripts/check-vm-diagnostics.py
 ./scripts/check-x86_64-disk-safety.sh
 ./scripts/check-x86_64-installed-disk.sh
@@ -154,6 +157,7 @@
 ./tests/ps2_keyboard.c
 ./tests/storage_geometry.c
 ./tests/storage_safety.c
+./tests/update_journal.c
 ./tests/update_lab.py
 ./tests/vm_diagnostics.py
 ./v3_dbg.obj

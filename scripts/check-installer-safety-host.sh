@@ -83,6 +83,18 @@ fi
 cp installed.img before.img
 "$ROOT/scripts/check-gpt-image.sh" --installed installed.img >/dev/null
 cmp -s installed.img before.img
+# Damage the only valid initial update journal without touching the root.
+printf '\000' | dd of=installed.img bs=1 seek=$((165888 * 512)) conv=notrunc status=none
+if "$ROOT/scripts/check-gpt-image.sh" --installed installed.img >/dev/null 2>&1; then
+  echo "Corrupted update journal accepted" >&2; exit 1
+fi
+cp before.img installed.img
+# A fresh image must not contain unexpected bytes in either update slot.
+printf 'unexpected' | dd of=installed.img bs=1 seek=$(((165888+2048+65536)*512)) conv=notrunc status=none
+if "$ROOT/scripts/check-gpt-image.sh" --installed installed.img >/dev/null 2>&1; then
+  echo "Non-empty initial update slot accepted" >&2; exit 1
+fi
+cp before.img installed.img
 # Damage the primary LiamFS superblock, not the GPT partition metadata.
 printf '\000' | dd of=installed.img bs=1 seek=$(((133120 + 64) * 512)) conv=notrunc status=none
 if "$ROOT/scripts/check-gpt-image.sh" --installed installed.img >/dev/null 2>&1; then
@@ -96,6 +108,14 @@ if "$ROOT/scripts/check-gpt-image.sh" --format-root nonblank-root.img >/dev/null
   echo "Nonblank root reformatted" >&2; exit 1
 fi
 cmp -s nonblank-root.img before-root.img
+# Formatter refuses any nonblank isolated update region.
+truncate -s 65M nonblank-update.img
+printf 'preserve me' | dd of=nonblank-update.img bs=1 seek=66000000 conv=notrunc status=none
+cp nonblank-update.img before-update.img
+if "$ROOT/scripts/check-gpt-image.sh" --format-update nonblank-update.img >/dev/null 2>&1; then
+  echo "Nonblank update region reformatted" >&2; exit 1
+fi
+cmp -s nonblank-update.img before-update.img
 # Mid-build image writer failure must leave the previous file unmodified.
 printf '%s\n' '#!/bin/sh' 'exit 1' > "$WORK/bin/mcopy"
 if "$ROOT/scripts/install-x86_64-to-disk-image.sh" --yes existing.img >/dev/null 2>&1; then

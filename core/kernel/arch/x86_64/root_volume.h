@@ -11,4 +11,7 @@
  * read-only parent devices (IDs 0/1) are eligible. No write callback exists. */
 u32 x86_64_root_volume_mount_read_only(const u8 *unique_guid);
 
+/* Inspect update journal on the same validated read-only parent as the root. */
+u32 x86_64_root_volume_update_ready(void);
+
 #endif

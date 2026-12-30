@@ -12,10 +12,14 @@ ROOT_START_LBA=$((ESP_START_LBA + ESP_SIZE_SECTORS))
 ROOT_SIZE_SECTORS=32768
 ROOT_SIZE_BYTES=$((ROOT_SIZE_SECTORS * 512))
 LIAMFS_TYPE_GUID=fa96ba3a-1410-4fb9-a3f0-3845ab23a796
+UPDATE_START_LBA=$((ROOT_START_LBA + ROOT_SIZE_SECTORS))
+UPDATE_SIZE_SECTORS=133120
+UPDATE_SIZE_BYTES=$((UPDATE_SIZE_SECTORS * 512))
+UPDATE_TYPE_GUID=90f3c598-5029-4c9f-b224-8acae25006ce
 INSTALLED=0
 ROOT_GUID=""
 BOOT_ROOT_ARG=""
-DISK_SIZE="${LIAM_OS_INSTALL_DISK_SIZE:-96M}"
+DISK_SIZE="${LIAM_OS_INSTALL_DISK_SIZE:-}"
 CONFIRM_TEXT="INSTALL LIAM_OS"
 ASSUME_YES=0
 
@@ -169,10 +173,14 @@ grub-mkstandalone \
   -o "$WORK/BOOTX64.EFI" \
   "boot/grub/grub.cfg=$WORK/grub.cfg"
 
+if [ -z "$DISK_SIZE" ]; then
+  if [ "$INSTALLED" -eq 1 ]; then DISK_SIZE=160M; else DISK_SIZE=96M; fi
+fi
 truncate -s "$DISK_SIZE" "$STAGED"
 set -- --clear --new="1:$ESP_START_LBA:+64M" --typecode=1:EF00 --change-name=1:LIAM_OS_ESP
 if [ "$INSTALLED" -eq 1 ]; then
-  set -- "$@" --new="2:$ROOT_START_LBA:+16M" --typecode="2:$LIAMFS_TYPE_GUID" --change-name=2:LIAM_OS_ROOT --partition-guid="2:$ROOT_GUID"
+  set -- "$@" --new="2:$ROOT_START_LBA:+16M" --typecode="2:$LIAMFS_TYPE_GUID" --change-name=2:LIAM_OS_ROOT --partition-guid="2:$ROOT_GUID" \
+    --new="3:$UPDATE_START_LBA:+65M" --typecode="3:$UPDATE_TYPE_GUID" --change-name=3:LIAM_OS_UPDATE
 fi
 sgdisk "$@" "$STAGED" >/dev/null
 
@@ -198,6 +206,13 @@ if [ "$INSTALLED" -eq 1 ]; then
   "$ROOT/scripts/check-gpt-image.sh" --format-root "$ROOT_IMAGE"
   [ "$(wc -c < "$ROOT_IMAGE")" -eq "$ROOT_SIZE_BYTES" ]
   dd if="$ROOT_IMAGE" of="$STAGED" bs=512 seek="$ROOT_START_LBA" count="$ROOT_SIZE_SECTORS" conv=notrunc status=none
+  # Dedicated, newly allocated isolated update region; no writes to the
+  # running kernel, EFI partition, filesystem, or any physical device.
+  UPDATE_IMAGE="$WORK/update.img"
+  truncate -s "$UPDATE_SIZE_BYTES" "$UPDATE_IMAGE"
+  "$ROOT/scripts/check-gpt-image.sh" --format-update "$UPDATE_IMAGE"
+  [ "$(wc -c < "$UPDATE_IMAGE")" -eq "$UPDATE_SIZE_BYTES" ]
+  dd if="$UPDATE_IMAGE" of="$STAGED" bs=512 seek="$UPDATE_START_LBA" count="$UPDATE_SIZE_SECTORS" conv=notrunc status=none
   "$ROOT/scripts/check-gpt-image.sh" --installed "$STAGED"
 else
   "$ROOT/scripts/check-gpt-image.sh" "$STAGED"

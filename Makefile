@@ -34,6 +34,7 @@ check-keyboard-safety-host:
 check-update-safety-host:
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/update_lab.py
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/native_update_manifest.py
+	./scripts/check-update-journal-host.sh
 
 x86_64-update-candidate:
 	./scripts/build-x86_64-update-candidate.sh

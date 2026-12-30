@@ -25,7 +25,7 @@ The builder creates the FAT32 filesystem inside a separate 64 MiB file and place
 The build produces:
 - `liam_os_x86_64_usb.img`: raw 96 MiB GPT/FAT UEFI live image by default; UEFI removable-media executable at EFI/BOOT/BOOTX64.EFI.
 - `liam_os_x86_64.iso`: GRUB BIOS/UEFI optical/VM image.
-- `liam_os_x86_64_installed.img`: host-generated UEFI VM disk with a separate, pre-provisioned 16 MiB experimental LiamFS root partition. The installed GRUB entry passes its unique partition GUID to the native kernel; this opts into a read-only mount of the exact root, with no format, repair or write callback.
+- `liam_os_x86_64_installed.img`: host-generated 160 MiB UEFI VM disk with a separate, pre-provisioned 16 MiB experimental LiamFS root partition and a 65 MiB native update reservation (two empty 32 MiB slots and journal control area). The installed GRUB entry passes its unique partition GUID to the native kernel; this opts into a read-only mount of the exact root, with no format, repair or write callback.
 - `SHA256SUMS` and the manifest: integrity against accidental corruption, not signed update authenticity.
 
 For a VM test of the exact raw image run `make check-x86_64-usb`. This uses a
@@ -39,7 +39,7 @@ of a primary machine to accommodate an experimental OS.
 ## Before installation is enabled
 
 1. Read-only GPT validation and bounded partition reads are implemented and host tested. Both GPT copies, their CRCs, array bounds, overlap and partition GUIDs are checked; the supported subset is GPT 1.0, 512-byte sectors and 128 standard entries. USB and installed-image checks use this validator. AHCI now obtains its capacity from ATA IDENTIFY and NVMe validates namespace geometry; host tests exercise those parsers and block-layer bounds. Safe read-only enumeration and real hardware driver verification remain necessary before the validator can be used on laptop disks. No physical partition write API is enabled. The installed read-only boot probes supported AHCI/NVMe controllers and accepts exactly one matching root GUID among read-only devices. The live image does not opt into this path. Physical hardware controller initialization is not certified. A private regular-file formatter creates a fresh root partition, and the same kernel LiamFS parser validates it read-only through GPT bounds before image publication. Reference: [UEFI GPT layout](https://uefi.org/specs/UEFI/2.10/05_GUID_Partition_Table_Format.html).
-2. The dedicated-install VM image has separate ESP and LiamFS partitions. A real installer still needs explicit disk identity, non-destructive defaults, separate confirmation of any erase, hardware I/O verification, writable kernel mount support, scalable crash-safe storage, verification, power-loss recovery and rollback. The current LiamFS v1 is a fixed educational prototype (16 inodes, 512 bytes per file), not a production filesystem.
+2. The dedicated-install VM image has separate ESP, LiamFS and native update partitions. It initializes an empty update journal and reserves both system slots; the kernel only inspects the journal, and GRUB still boots the kernel in the ESP. A real installer still needs explicit disk identity, non-destructive defaults, separate confirmation of any erase, hardware I/O verification, writable kernel mount support, scalable crash-safe storage, verification, power-loss recovery and rollback. The current LiamFS v1 is a fixed educational prototype (16 inodes, 512 bytes per file), not a production filesystem.
 3. Secure Boot trust chain, protected kernel/user memory, credentials, application
    permissions, recoverable user faults, driver isolation and entropy.
 4. Real laptop test matrix for cold/warm boot, UEFI, NVMe/SATA, USB keyboard and
@@ -50,15 +50,15 @@ of a primary machine to accommodate an experimental OS.
 
 ## Installed-volume test
 
-The installed-disk VM test exercises NVMe, and the installer VM test exercises AHCI. Both boot the exact generated image, require the root-read-only success marker and zero guest block write requests, and compare the disk bytes before/after. An unsuccessful root mount falls back to the shell without formatting anything. On a real device this remains experimental.
+The installed-disk VM test exercises NVMe, and the installer VM test exercises AHCI. Both boot the exact generated image, require the root and update-journal read-only success markers and zero guest block write requests, and compare the disk bytes before/after. An unsuccessful root mount falls back to the shell without formatting anything. On a real device this remains experimental.
 
-## Settings update system: experimental host implementation
+## Settings update system: experimental native foundations
 
 See [the update system design and test instructions](system-updates.md). Production CI
 runs signed update safety tests and, only after the actual boot and disk-integrity
 gates succeed, produces a separate **unsigned** kernel update candidate. No signing
 key is configured and the native Settings application reports updates unavailable.
-The host lab simulates an inactive-slot transaction; it never installs to a real disk.
+The host lab simulates an inactive-slot transaction; the native kernel has a tested journal policy and read-only installed-image inspection, but no real update transaction or boot selection. Neither installs to a real disk.
 
 The first physical installation must reserve update slots and preserve user data
 from the outset. Native write safety, protected boot state, actual boot-health

@@ -1,5 +1,6 @@
 #include "root_volume.h"
 #include "liamfs.h"
+#include "update_journal.h"
 
 struct root_view {
     u32 parent;
@@ -9,6 +10,7 @@ struct root_view {
 
 static struct x86_64_gpt_table scratch_table;
 static struct root_view selected_root;
+static u32 root_selected;
 
 static u32 equal_guid(const u8 *a, const u8 *b)
 {
@@ -42,6 +44,7 @@ static u32 root_marker_valid(void)
 
 u32 x86_64_root_volume_mount_read_only(const u8 *unique_guid)
 {
+    root_selected = 0U;
     u32 found = 0U;
     u8 type[X86_64_GPT_GUID_SIZE];
     struct x86_64_liamfs_state discarded;
@@ -77,5 +80,29 @@ u32 x86_64_root_volume_mount_read_only(const u8 *unique_guid)
         x86_64_liamfs_mount_and_smoke(&discarded, X86_64_ROOT_VOLUME_DEVICE_ID, 0U);
         return 0U;
     }
+    root_selected = 1U;
     return 1U;
+}
+
+u32 x86_64_root_volume_update_ready(void)
+{
+    u64 capacity;
+    u32 writable, found=0, index=0, record;
+    u8 type[X86_64_GPT_GUID_SIZE];
+    u8 a[X86_64_BLOCK_SECTOR_SIZE], b[X86_64_BLOCK_SECTOR_SIZE];
+    struct x86_64_update_journal state;
+    if (!root_selected ||
+        !x86_64_gpt_parse_guid(X86_64_UPDATE_REGION_TYPE_GUID,type) ||
+        !x86_64_block_device_geometry(selected_root.parent,&capacity,&writable) || writable ||
+        !x86_64_gpt_read(parent_read,&selected_root.parent,capacity,&scratch_table)) return 0U;
+    for (u32 i=0; i<scratch_table.count; ++i) {
+        const struct x86_64_gpt_partition *p=&scratch_table.partitions[i];
+        if (!equal_guid(p->type_guid,type)) continue;
+        if (++found!=1 || p->last_lba-p->first_lba+1!=X86_64_UPDATE_REGION_SECTORS) return 0U;
+        index=i;
+    }
+    return found==1 &&
+           x86_64_gpt_partition_read(&scratch_table,index,parent_read,&selected_root.parent,0,a) &&
+           x86_64_gpt_partition_read(&scratch_table,index,parent_read,&selected_root.parent,1,b) &&
+           x86_64_update_journal_select(a,b,&state,&record);
 }

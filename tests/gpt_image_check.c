@@ -8,9 +8,11 @@
 #include "gpt.h"
 #include "liamfs.h"
 #include "root_volume.h"
+#include "update_journal.h"
 
 #define ROOT_START_LBA 133120ULL
 #define ROOT_SECTORS 32768ULL
+#define UPDATE_START_LBA (ROOT_START_LBA + ROOT_SECTORS)
 static const u8 liamfs_guid[] = {0x3a,0xba,0x96,0xfa,0x10,0x14,0xb9,0x4f,
                                  0xa3,0xf0,0x38,0x45,0xab,0x23,0xa7,0x96};
 static const char install_marker[] = "storage.persistent=liamfs\n" ;
@@ -84,6 +86,55 @@ static int format_root(const char *path)
     return 0;
 }
 
+/* Only isolated blank regular files are eligible; never format a disk. */
+static int format_update(const char *path)
+{
+    int fd = open(path, O_RDWR | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) { perror("open update region"); return 1; }
+    struct stat st;
+    struct x86_64_update_journal initial;
+    u8 sector[X86_64_BLOCK_SECTOR_SIZE];
+    u8 chunk[65536];
+    int ok = fstat(fd, &st)==0 && S_ISREG(st.st_mode) &&
+             (u64)st.st_size==X86_64_UPDATE_REGION_SECTORS*X86_64_BLOCK_SECTOR_SIZE;
+    for (u64 offset=0; ok && offset<(u64)st.st_size; offset+=sizeof(chunk)) {
+        ok = pread(fd,chunk,sizeof(chunk),(off_t)offset)==(ssize_t)sizeof(chunk);
+        for (usize i=0; ok && i<sizeof(chunk); ++i) ok=chunk[i]==0;
+    }
+    if (ok) ok=x86_64_update_journal_initial(&initial) &&
+               x86_64_update_journal_encode(&initial,sector) &&
+               pwrite(fd,sector,sizeof(sector),0)==(ssize_t)sizeof(sector) && fsync(fd)==0;
+    if (ok) {
+        memset(sector,0,sizeof(sector));
+        ok=read_image(&fd,0,sector) && x86_64_update_journal_decode(sector,&initial) &&
+           initial.active_slot==X86_64_UPDATE_SLOT_NONE;
+    }
+    close(fd);
+    if (!ok) {
+        fprintf(stderr,"Refusing nonblank, invalid or unwritable update region: %s\n",path);
+        return 1;
+    }
+    puts("PASS: isolated update journal initialized; both slots empty");
+    return 0;
+}
+
+/* Confirm the finished image contains no hidden payload in the empty slots
+ * or control-area reservation. Only the initial record may be nonzero. */
+static int empty_update_region(int fd, u64 first_lba)
+{
+    u8 chunk[65536];
+    u64 offset=X86_64_BLOCK_SECTOR_SIZE;
+    const u64 length=X86_64_UPDATE_REGION_SECTORS*X86_64_BLOCK_SECTOR_SIZE;
+    const u64 start=first_lba*X86_64_BLOCK_SECTOR_SIZE;
+    while (offset<length) {
+        usize amount=length-offset<sizeof(chunk)?length-offset:sizeof(chunk);
+        if (pread(fd,chunk,amount,(off_t)(start+offset))!=(ssize_t)amount) return 0;
+        for (usize i=0; i<amount; ++i) if (chunk[i]) return 0;
+        offset+=amount;
+    }
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     static const u8 esp_guid[] = {0x28,0x73,0x2a,0xc1,0x1f,0xf8,0xd2,0x11,
@@ -91,6 +142,7 @@ int main(int argc, char **argv)
     struct stat st;
     u8 sector[X86_64_BLOCK_SECTOR_SIZE];
     if (argc == 3 && !strcmp(argv[1], "--format-root")) return format_root(argv[2]);
+    if (argc == 3 && !strcmp(argv[1], "--format-update")) return format_update(argv[2]);
     int installed = argc == 3 && !strcmp(argv[1], "--installed");
     if (argc != 2 && !installed) return 2;
     const char *path = argv[installed ? 2 : 1];
@@ -103,7 +155,7 @@ int main(int argc, char **argv)
     } else if (!x86_64_gpt_read(read_image, &fd,
                                (u64)st.st_size / X86_64_BLOCK_SECTOR_SIZE, &table)) {
         reason = "protective MBR or GPT header/array validation failed";
-    } else if (table.count != (installed ? 2U : 1U) ||
+    } else if (table.count != (installed ? 3U : 1U) ||
                memcmp(table.partitions[0].type_guid, esp_guid, sizeof(esp_guid)) ||
                table.partitions[0].first_lba != 2048U ||
                table.partitions[0].last_lba != 2048U + 131072U - 1U) {
@@ -148,6 +200,22 @@ int main(int argc, char **argv)
         }
     }
     if (!reason && installed) {
+        u8 type[16], a[512], b[512];
+        struct x86_64_update_journal state;
+        u32 index;
+        if (!x86_64_gpt_parse_guid(X86_64_UPDATE_REGION_TYPE_GUID,type) ||
+            memcmp(table.partitions[2].type_guid,type,16) ||
+            table.partitions[2].first_lba != UPDATE_START_LBA ||
+            table.partitions[2].last_lba != UPDATE_START_LBA+X86_64_UPDATE_REGION_SECTORS-1 ||
+            !x86_64_gpt_partition_read(&table,2,read_image,&fd,0,a) ||
+            !x86_64_gpt_partition_read(&table,2,read_image,&fd,1,b) ||
+            !x86_64_update_journal_select(a,b,&state,&index) ||
+            state.active_slot!=X86_64_UPDATE_SLOT_NONE || index!=0 ||
+            !empty_update_region(fd,UPDATE_START_LBA) ||
+            !x86_64_root_volume_update_ready())
+            reason="missing or invalid initial update journal/slot layout";
+    }
+    if (!reason && installed) {
         struct x86_64_block_state block;
         u8 wrong[16];
         memcpy(wrong, table.partitions[1].unique_guid, sizeof(wrong));
@@ -176,6 +244,6 @@ int main(int argc, char **argv)
         return 1;
     }
     puts("PASS: raw image has matching GPT copies, bounded EFI partition and FAT32 geometry");
-    if (installed) puts("PASS: installed image LiamFS partition mounts read-only through GPT bounds");
+    if (installed) puts("PASS: installed image LiamFS and separate update journal mount read-only through GPT bounds");
     return 0;
 }

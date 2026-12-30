@@ -64,3 +64,13 @@ The former development and storage-safety histories have been fast-forwarded int
 See [USB and installation readiness](usb-and-installation.md) for reproduction and the remaining install gate.
 
 Follow-up: removed two writes beyond the syscall stack top, expanded the syscall stack to 16 KiB, made blocking shell reads halt between interrupts when safe, and made timer waits wrap-safe. Idle CPU usage still requires measurement; timer and other driver polling remain.
+
+## Native update layout follow-up
+
+Native integrity manifest parsing and SHA-256, A/B journal serialization and
+policy, and a dedicated installed-image update partition are now implemented.
+The installed VM image reserves an empty 65 MiB update region, separate from
+the read-only 16 MiB LiamFS root. Journal inspection in native installed boot
+does not enable disk writes or verified boot. Power-cut record tests are
+host simulations; native durable writes and trial boot/recovery still block
+installation and OTA. See [system updates](system-updates.md).

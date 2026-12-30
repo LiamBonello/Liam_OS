@@ -1,6 +1,6 @@
 # Liam OS system updates — experimental implementation
 
-**Status: native metadata/integrity primitives plus host-only signed A/B reference implementation; not native OTA or production release software.**
+**Status: native metadata/integrity primitives, on-disk A/B reservation and journal policy, plus host-only signed A/B reference implementation; not native OTA or production release software.**
 The aim is one USB install followed by verified updates from Settings, preserving user
 files. Neither installed mode nor the updater is ready to write a physical disk.
 Keep the native kernel; Python and OpenSSL are build/test-host dependencies only.
@@ -44,6 +44,46 @@ APT repository are not native update trust roots. GitHub Pages can later serve
 public signed native manifests and payloads, but no production trust root or
 native endpoint is provisioned. Remove the unused APT environment secrets.
 Production branch development is not equivalent to publishing an update.
+
+## Native installed-image layout and journal milestone
+
+The host-built experimental installed VM image now contains three GPT
+partitions. The live USB is unchanged.
+
+| Partition | Size | Purpose |
+| --- | --- | --- |
+| EFI system partition | 64 MiB | Existing GRUB/boot kernel |
+| LiamFS root | 16 MiB | Experimental user-data/configuration, read-only |
+| Liam OS update region | 65 MiB | 1 MiB control area, two 32 MiB native payload slots |
+
+The new default installed image is 160 MiB. The update region is initialized
+only inside a separate blank regular file. It has a versioned 512-byte
+journal record at relative sector 0, with a second record at sector 1
+reserved for the next generation; both payload slots are empty. The
+finished image validator verifies GPT geometry, initial metadata and empty
+slots. Installed kernel boot probes the journal only on the same validated
+read-only parent as the chosen root partition. The two installed VM tests
+require a successful journal inspection and unchanged whole-disk bytes.
+
+The freestanding C journal policy models enrollment, staging only an
+inactive slot, consuming a trial attempt, promoting a matching running
+version/digest, and rollback without reducing the high-water sequence.
+The record format has strict bounds and CRC32; reading two adjacent
+records checks that the state transition is lawful. Host regression
+tests simulate every possible prefix of a torn record overwrite (513
+positions), invalid transitions, conflicting records, replay, and slot
+bounds. CRC32 detects accidental corruption, not malicious tampering.
+An old surviving journal after a torn write is recoverable metadata, not
+a trusted high-water counter.
+
+The kernel still boots directly from the EFI partition. No payload slot
+is populated, selectable by the bootloader, or writable by the kernel;
+there is no real trial boot or automatic activation. The journal functions
+are pure policy and serialization, not a privileged update service.
+A future transaction must authenticate the candidate, durably write and
+re-read the inactive slot, write the other journal sector, flush and
+verify it, and protect the high-water sequence independently. Do not treat
+a journal checksum or passed simulated rollback test as verified boot.
 
 ## What the host lab implements
 
@@ -94,9 +134,9 @@ secure provisioning require the owner to establish a separate release authority.
 
 ## Native integration gates (mandatory before a combined physical test)
 
-1. Install onto an explicitly selected and confirmed SSD, create durable system
-   slots A/B and a separate writable user-data volume; GPT layout, volume identity,
-   power-loss safe writes and actual NVMe/AHCI tests. Current experimental LiamFS
+1. Install onto an explicitly selected and confirmed SSD. The experimental VM
+   layout now reserves A/B slots and separate user-data, but requires durable
+   power-loss safe writes, physical volume identity and actual NVMe/AHCI tests. Current experimental LiamFS
    is not adequate for this. Never overwrite the active slot or user partition.
 2. A verified bootloader/recovery environment with a pinned trust root, protected
    monotonic metadata for rollback protection, two-slot selection, watchdog/boot

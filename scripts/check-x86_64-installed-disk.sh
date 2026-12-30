@@ -58,8 +58,10 @@ fi
 require_marker "boot-pipeline: GRUB ready"
 require_marker "boot-pipeline: Kernel ready"
 require_marker "Native update integrity selftest: 1"
+require_marker "Native update journal selftest: 1"
 require_marker "Liam_OS x86_64 shell online"
 require_marker "Installed root read-only ready: 1"
+require_marker "Installed update journal read-only ready: 1"
 require_marker "Installed root block writes: 0"
 require_marker "LiamFS read only: 1"
 if ! cmp -s "$IMAGE" "$VM_IMAGE"; then

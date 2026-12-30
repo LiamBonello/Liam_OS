@@ -21,10 +21,14 @@ def make_gpt(path, installed=False, root_guid=None):
     struct.pack_into("<QQ", entries, 32, ESP_BEGIN, ESP_BEGIN + ESP_SECTORS - 1)
     if installed:
         root_start = ESP_BEGIN + ESP_SECTORS
-        assert n > root_start + 32768 + 33
+        assert n > root_start + 32768 + 133120 + 33
         entries[128:144] = uuid.UUID("fa96ba3a-1410-4fb9-a3f0-3845ab23a796").bytes_le
         entries[144:160] = uuid.UUID(root_guid or "47b9a67c-7c5c-4c41-98a9-1cbc64797682").bytes_le
         struct.pack_into("<QQ", entries, 160, root_start, root_start + 32768 - 1)
+        update_start = root_start + 32768
+        entries[256:272] = uuid.UUID("90f3c598-5029-4c9f-b224-8acae25006ce").bytes_le
+        entries[272:288] = uuid.UUID("ad03b9fa-c51c-4349-aab2-1c8b7b865d1e").bytes_le
+        struct.pack_into("<QQ", entries, 288, update_start, update_start + 133120 - 1)
     guid = uuid.UUID("8a7f74c6-11e7-48cf-8ae4-fce8c0958fef").bytes_le
 
     def header(lba, other, array):

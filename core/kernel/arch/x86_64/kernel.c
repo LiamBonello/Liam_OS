@@ -25,6 +25,7 @@
 #include "tss.h"
 #include "user_mode.h"
 #include "update_manifest.h"
+#include "update_journal.h"
 
 #define X86_64_MSR_APIC_BASE 0x1BU
 
@@ -858,6 +859,7 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     x86_64_serial_write_line("boot-pipeline: GRUB ready");
     x86_64_serial_write_line("boot-pipeline: Kernel ready");
     x86_64_serial_write_u32("Native update integrity selftest: ", x86_64_update_selftest());
+    x86_64_serial_write_u32("Native update journal selftest: ", x86_64_update_journal_selftest());
     x86_64_cpuid_state_init(&cpuid_state);
     /* NX is a required baseline feature; do not activate NX entries on a CPU
      * that lacks it. WP also applies user read-only mappings to ring 0. */
@@ -929,6 +931,8 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
         u32 root_ready = x86_64_root_volume_mount_read_only(context.boot_info.installed_root_guid);
         liamfs_state = *x86_64_liamfs_get_state();
         x86_64_serial_write_u32("Installed root read-only ready: ", root_ready);
+        x86_64_serial_write_u32("Installed update journal read-only ready: ",
+                                root_ready && x86_64_root_volume_update_ready());
         x86_64_serial_write_u32("Installed root block writes: ", x86_64_block_get_state()->write_requests);
         /* Read-only data availability is not writable persistent storage. */
         storage_hw_state.persistent_ready = 0U;
