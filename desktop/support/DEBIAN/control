@@ -1,0 +1,9 @@
+Package: liam-desktop-support
+Section: admin
+Priority: optional
+Architecture: all
+Maintainer: Liam OS maintainers
+Depends: ca-certificates, plasma-discover, packagekit, pciutils, usbutils, rfkill, mesa-utils, vulkan-tools, network-manager, mokutil, unattended-upgrades
+Description: Liam OS desktop integration and hardware support settings
+ Hardware diagnostics, desktop shortcuts, security update defaults and
+ targeted graphics boot compatibility for Liam OS Desktop.

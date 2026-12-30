@@ -23,10 +23,13 @@ systemctl is-active --quiet display-manager
 systemctl is-active --quiet NetworkManager
 ip -4 addr show scope global | grep -q 'inet '
 # Confirm actual installed packages, browser executable and installer configuration.
-for p in linux-image-amd64 firefox-esr calamares-settings-debian plasma-discover flatpak pipewire-audio firmware-iwlwifi mesa-vulkan-drivers unattended-upgrades; do
+for p in liam-desktop-support linux-image-amd64 firefox-esr calamares-settings-debian plasma-discover flatpak pipewire-audio firmware-iwlwifi mesa-vulkan-drivers unattended-upgrades; do
     dpkg-query -W -f='${db:Status-Abbrev} ${Package} ${Version}\n' "$p" | grep '^ii '
 done
 test -s /etc/calamares/settings.conf
+test -x /usr/bin/liam-hardware-check
+test -x /usr/sbin/rfkill || test -x /usr/bin/rfkill
+test -s /usr/share/applications/liam-updates.desktop
 dpkg-query -W -f='PKG ${binary:Package} ${Version} ${source:Package} ${source:Version}\n'
 test -z "$(swapon --noheadings --show)"
 test -z "$(lsblk -nr -o LABEL,MOUNTPOINTS | awk '$1 == "LIAM_SENTINEL" || $1 == "LIAM_SWAP" {if (NF>1) print}')"

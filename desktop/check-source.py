@@ -30,11 +30,12 @@ for path in root.rglob("*"):
 build = (root / "build.sh").read_text()
 assert "--apt-secure true" in build and "--uefi-secure-boot enable" in build
 assert "nopersistence noresume systemd.gpt_auto=0" in build
-assert "set timeout=10" in build and "set timeout_style=menu" in build
+grub = (root / "configure-grub.py").read_text()
+assert "set timeout=10" in grub and "set timeout_style=menu" in grub
 assert "console=ttyS0,115200n8 console=tty0 systemd.mask=serial-getty@ttyS0.service" in build
 assert "--debian-installer none" in build  # interactive desktop installer, not an unattended boot-menu installer
 unit = (config / "includes.chroot/etc/systemd/system/liam-desktop-smoke.service").read_text()
 assert "ConditionKernelCommandLine=boot=live" in unit
 assert "ExecCondition=/usr/bin/grep -qx 'Liam Desktop CI'" in unit
-assert (config / "includes.chroot/etc/xdg/kded_device_automounterrc").read_text().find("AutomountEnabled=false") >= 0
+assert (root / "support/root/etc/xdg/kded_device_automounterrc").read_text().find("AutomountEnabled=false") >= 0
 print(f"PASS: {len(packages)} distinct packages, shell/Python syntax and build safety configuration")

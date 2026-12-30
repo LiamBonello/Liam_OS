@@ -31,6 +31,7 @@ firmware-intel-graphics
 firmware-nvidia-graphics
 firmware-amd-graphics
 firmware-nvidia-gsp
+nvidia-detect
 intel-microcode
 amd64-microcode
 pciutils

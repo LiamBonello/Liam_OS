@@ -30,6 +30,7 @@ for the identified blank virtual disk; verify model/size and confirmation screen
       and verify it persists. Confirm correct EFI partition and root partition.
 - [ ] Log in with explicitly created user/password; no live-account password,
       automatic login, remote login listener, or passwordless sudo on installed OS.
+- [ ] Verify the installed Liam support package, its GRUB configuration and that Discover shows Debian updates; authenticate the Liam archive when configured and upgrade the support package without the USB.
 - [ ] Install and remove a small signed Debian package, perform a security update,
       reboot and verify persistence. Confirm official Debian security/updates sources.
 - [ ] Confirm Firefox network TLS and Discover install/removal; test audio and
@@ -39,6 +40,20 @@ for the identified blank virtual disk; verify model/size and confirmation screen
       that can write disks automatically. The CI smoke service must never run installed.
 
 ## 3. Physical laptop (LIVE ONLY initially)
+
+**2026-12-30 evidence (prior candidate commit 4170639428927a0f20b41fd7ad2220b612356f5d):**
+User reported working keyboard, touchpad, Wi-Fi, browser and audio. Inventory showed
+i7-9750H (12 threads), 16 GB RAM, Kingston 256 GB NVMe, 1 TB SATA, Intel UHD 630
+and GTX 1660 Ti Mobile. On DMI `ROG Strix G531GU_G531GU`, ordinary boot was
+unstable; `nomodeset` booted with software-only rendering. Reboot with
+`module_blacklist=nouveau` gave accelerated Intel OpenGL 4.6 and Vulkan;
+user video showed the Intel-selected vkcube rotating. Secure Boot was disabled
+on this machine. NVIDIA acceleration remains untested. Both internal disks still
+have BitLocker signatures: the owner selected the 256 GB Kingston NVMe as the
+intended install target, preserve the 1 TB SATA drive. This is not permission
+to erase any disk without the final confirmation and backup checks. Re-test
+with the new candidate; this is not evidence of installed-system qualification.
+
 
 Target ASUS ROG Strix GL531GU-AL038T (expected i7-9750H, GTX 1660 Ti, Intel 9560 Wi-Fi,
 16 GB RAM; inventory may differ). Test an Intel and AMD desktop/laptop before advertising

@@ -27,7 +27,14 @@ jobs:
       - name: Validate source configuration
         run: python3 desktop/check-source.py
       - name: Test build and VM harness helpers
-        run: python3 desktop/test-harness.py
+        run: |
+          python3 desktop/test-harness.py
+          python3 desktop/test-graphics.py
+      - name: Test signed package update channel in isolated APT state
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev gnupg
+          bash desktop/test-updates.sh
       - name: Install host VM tooling
         run: |
           sudo apt-get update
@@ -44,7 +51,7 @@ jobs:
             debian:trixie bash -euc '
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
-              apt-get install -y live-build debootstrap ca-certificates xorriso squashfs-tools grub-pc-bin grub-efi-amd64-bin mtools dosfstools
+              apt-get install -y live-build debootstrap ca-certificates xorriso squashfs-tools grub-pc-bin grub-efi-amd64-bin mtools dosfstools python3
               /src/build.sh /out
             '
       - name: Boot the exact ISO as UEFI Secure Boot USB with writable sentinel disks

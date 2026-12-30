@@ -1,6 +1,8 @@
 #!/bin/sh
 # Local, read-only diagnostics. Does not report serial numbers or upload anything.
 set -u
+PATH=/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin
+export PATH
 section() {
     printf '\n=== %s ===\n' "$1"
     shift

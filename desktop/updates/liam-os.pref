@@ -1,0 +1,8 @@
+# This scoped repository may update only Liam's own integration package.
+Package: liam-desktop-support
+Pin: release o=Liam OS,n=trixie
+Pin-Priority: 500
+
+Package: *
+Pin: origin "liambonello.github.io"
+Pin-Priority: -1

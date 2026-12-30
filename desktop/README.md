@@ -27,7 +27,7 @@ hardware tool are additions, not an imitation of Windows.
 - NetworkManager, Bluetooth, PipeWire/WirePlumber and firmware update tooling.
 - Automatic Debian security checks and unattended security upgrades, with no automatic
   reboot. Discover exposes regular updates as well.
-- Liam Hardware Check (local, read-only inventory) and the Liam welcome page.
+- Liam Hardware Check (local, read-only inventory), the Liam welcome page and a Liam OS Updates launcher. These are maintained in the versioned `liam-desktop-support` package.
 
 Driver/firmware inclusion is not a guarantee of functionality. Linux is not Windows;
 Windows-only drivers, ARM laptops, specialty peripherals, newer/proprietary devices and
@@ -43,7 +43,7 @@ disk (recommend 35 GB). For example:
 
 ```sh
 sudo apt-get update
-sudo apt-get install live-build debootstrap ca-certificates xorriso squashfs-tools grub-pc-bin grub-efi-amd64-bin mtools dosfstools
+sudo apt-get install live-build debootstrap ca-certificates xorriso squashfs-tools grub-pc-bin grub-efi-amd64-bin mtools dosfstools python3
 make desktop-check
 sudo make desktop-build
 ```
@@ -53,7 +53,7 @@ target. It uses ordinary files, preserves build logs and refuses unsigned Debian
 metadata. The codename is fixed; versions follow Debian security updates, so rebuilds
 are not necessarily bit-for-bit reproducible. The exact build's ISO hash and package
 versions are recorded. The upstream bootloader shim and signed kernel support are
-requested explicitly. The live GRUB menu automatically boots the normal live session after 10 seconds; serial kernel logs are enabled, but the live serial login service is masked. A custom ISO as a whole is not authenticated by Secure Boot.
+requested explicitly. The live GRUB menu offers normal, Intel hybrid and basic graphics recovery entries; on the tested ROG Strix G531GU_G531GU it attempts to select Intel hybrid by SMBIOS, otherwise normal boots after 10 seconds. All custom entries retain the live disk-safety flags. If SMBIOS is unavailable, choose the Intel hybrid entry manually. Serial kernel logs are enabled, but the live serial login service is masked. A custom ISO as a whole is not authenticated by Secure Boot.
 
 On GitHub the workflow uses a privileged Debian build container only on a disposable
 hosted runner, with a read-only source mount and no repository write token or secrets.
@@ -100,7 +100,7 @@ ASUS hardware notes remain in [hardware-asus-gl531gu.md](../docs/hardware-asus-g
 4. Choose the live session first. Open Liam Hardware Check from the application
    launcher. Test both built-in and external input, Wi-Fi, Bluetooth, display,
    sound, CPU/RAM, storage discovery, battery, thermals and sleep/wake. Do not
-   mount or write to internal disks. Live mode is nonpersistent by default.
+   mount or write to internal disks. Live mode is nonpersistent by default. On the tested ASUS laptop, boot the Intel hybrid entry (which blacklists only nouveau) if the normal entry fails. We confirmed accelerated Intel OpenGL and Vulkan using that workaround on the physical laptop.
 5. The graphical installer is Debian Calamares. Do not start it on a physical
    machine until the installed-VM and hardware checks in QUALIFICATION.md have
    passed. Select the intended disk by model and capacity; disconnect other
@@ -109,7 +109,7 @@ ASUS hardware notes remain in [hardware-asus-gl531gu.md](../docs/hardware-asus-g
 
 ## Applications and gaming (installed system)
 
-Use Discover to update and install Debian applications. Optional per-user Steam
+Use the Liam OS Updates launcher (Discover) to update and install Debian applications. For the Liam-specific package, see [signed update archive setup](updates/README.md). Until the owner has configured the signing key and published the archive, only Debian updates work. Once installed and the authenticated archive is enabled, later Liam package updates do not need an ISO reflash. Optional per-user Steam
 installation via Flathub after testing working graphics and networking:
 
 ```sh
@@ -125,7 +125,7 @@ untrusted scripts or disable Secure Boot to load an unsigned driver.
 
 If the ASUS GTX 1660 Ti is detected but not accelerated, review the currently supported
 Debian NVIDIA packages for the exact GPU and kernel first. Confirm version support,
-security update status and module signing/MOK enrollment; do not blindly install a
+security update status and module signing/MOK enrollment. The installed GRUB configuration applies the tested nouveau blacklist only when the exact G531GU DMI product and both tested PCI IDs match. The blacklist does not disable the proprietary NVIDIA driver. Install and test the correct Debian driver after the installation and applicable Secure Boot review; use `nvidia-detect` to identify a recommendation. Do not blindly install a
 downloaded NVIDIA .run file. Test acceleration and system temperatures before gaming.
 
 ## Upstream references

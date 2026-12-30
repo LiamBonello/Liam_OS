@@ -16,7 +16,7 @@ if [[ "${ID:-}" != debian || "${VERSION_CODENAME:-}" != trixie || $(dpkg --print
     echo "Build requires Debian 13 (trixie) amd64." >&2
     exit 2
 fi
-for command in lb xorriso sha256sum; do
+for command in lb xorriso sha256sum python3 dpkg-deb; do
     command -v "$command" >/dev/null || { echo "Missing $command" >&2; exit 2; }
 done
 mkdir -p -- "$1"
@@ -30,6 +30,7 @@ umask 022
 work="$(mktemp -d "$out/.build.XXXXXXXX")"
 echo "Build workspace: $work"
 cd "$work"
+live_args="boot=live components username=liam hostname=liam-live nopersistence noresume systemd.gpt_auto=0 console=ttyS0,115200n8 console=tty0 systemd.mask=serial-getty@ttyS0.service"
 lb config \
     --mode debian --distribution trixie --architecture amd64 \
     --binary-image iso-hybrid --image-name liam-os-desktop \
@@ -37,9 +38,11 @@ lb config \
     --debian-installer none --archive-areas "main contrib non-free non-free-firmware" \
     --apt-secure true --apt-recommends true --security true --updates true \
     --firmware-binary true --firmware-chroot true \
-    --bootappend-live "boot=live components username=liam hostname=liam-live nopersistence noresume systemd.gpt_auto=0 console=ttyS0,115200n8 console=tty0 systemd.mask=serial-getty@ttyS0.service" \
+    --bootappend-live "$live_args" --bootappend-live-failsafe "$live_args nomodeset" \
     --iso-application "Liam OS Desktop" --iso-publisher "Liam OS" --iso-volume "LIAM_DESKTOP"
 cp -a -- "$src/config/." config/
+mkdir -p config/packages.chroot
+"$src/build-support-package.sh" config/packages.chroot
 # Keep the installed live-build GRUB template and its menu substitutions.
 # An unset GRUB timeout waits indefinitely, preventing unattended VM boot.
 grub_template=/usr/share/live/build/bootloaders/grub-pc/grub.cfg
@@ -48,8 +51,7 @@ if [[ ! -s "$grub_template" ]]; then
     exit 1
 fi
 mkdir -p config/bootloaders/grub-pc
-cp -- "$grub_template" config/bootloaders/grub-pc/grub.cfg
-printf '\n# Boot normal live mode after 10 seconds, unless the user chooses a menu entry.\nset default=0\nset timeout_style=menu\nset timeout=10\n' >> config/bootloaders/grub-pc/grub.cfg
+python3 "$src/configure-grub.py" "$grub_template" config/bootloaders/grub-pc/grub.cfg
 lb build 2>&1 | tee "$out/build.log"
 shopt -s nullglob
 images=("$work"/*.iso)
@@ -68,6 +70,7 @@ xorriso -indev "${images[0]}" -osirrox on -extract /boot/grub/grub.cfg "$out/iso
 grep -Fxq 'set default=0' "$out/iso-grub.cfg"
 grep -Fxq 'set timeout_style=menu' "$out/iso-grub.cfg"
 grep -Fxq 'set timeout=10' "$out/iso-grub.cfg"
+python3 "$src/check-grub.py" "$out/iso-grub.cfg"
 grep -Fq 'console=ttyS0,115200n8 console=tty0 systemd.mask=serial-getty@ttyS0.service' "$out/iso-grub.cfg"
 mv -- "${images[0]}" "$out/liam-os-desktop-amd64.iso"
 # Preserve the package manifest where live-build emits one.
