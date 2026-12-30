@@ -15,6 +15,7 @@ check: check-storage-safety-host check-memory-safety-host check-installer-safety
 
 check-storage-safety-host:
 	./scripts/check-storage-safety-host.sh
+	./scripts/check-root-snapshot-host.sh
 
 check-memory-safety-host:
 	./scripts/check-memory-safety-host.sh

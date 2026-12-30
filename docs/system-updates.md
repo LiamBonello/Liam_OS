@@ -53,7 +53,7 @@ partitions. The live USB is unchanged.
 | Partition | Size | Purpose |
 | --- | --- | --- |
 | EFI system partition | 64 MiB | Existing GRUB/boot kernel |
-| LiamFS root | 16 MiB | Experimental user-data/configuration, read-only |
+| LiamFS root | 16 MiB | Experimental two-bank snapshot of user-data/configuration, read-only |
 | Liam OS update region | 65 MiB | 1 MiB control area, two 32 MiB native payload slots |
 
 The new default installed image is 160 MiB. The update region is initialized
@@ -205,3 +205,15 @@ secure provisioning require the owner to establish a separate release authority.
 For efficient operation, plan to retain only two bounded system slots, stream the
 payload, and leave the update service idle except for scheduled or user-requested
 checks. Delta packages are a future optimization; the lab sends the full kernel.
+
+## Persistent files across system updates
+
+The installed-image builder now uses a copy-on-write envelope for the root
+filesystem, separate from the update region. Host-side transactional tests
+commit a file without modifying the previous bank; the native installed boot
+loads only a verified committed snapshot. CI exercises a disk-only boot after
+a saved-file commit and a second boot after simulated newest-bank corruption.
+These are storage foundations, not automatic updates: the native running OS
+cannot yet commit files, there is no native boot-slot selector or signed
+network transport, and the root filesystem is still the tiny LiamFS v1.
+See [installation readiness](usb-and-installation.md).

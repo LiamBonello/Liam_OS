@@ -116,7 +116,7 @@ else
 fi
 
 # Intentional release blocker: no partition-aware writable installed system exists yet.
-fail "physical writable installation and crash-safe filesystem are not implemented; normal boots intentionally keep storage offline"
+fail "physical writable installation and scalable native writable filesystem are not implemented; only host-staged bounded snapshots are transactional; normal boots keep storage offline"
 fail "native OTA update, production trust chain, bootloader trial/recovery and transport are not implemented"
 
 if [ "$FAILURES" -ne 0 ]; then

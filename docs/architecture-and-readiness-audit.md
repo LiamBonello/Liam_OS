@@ -93,3 +93,15 @@ sectors independently on the host. This extends the RAM and regular-file
 test coverage, not the supported physical installation surface.
 Native secure boot, authenticated OTA transport and real desktop hardware
 drivers remain release blockers.
+
+## Installed persistence follow-up
+
+An experimental COW snapshot envelope now protects the small LiamFS root
+inside its existing GPT partition, with two independently checksummed records
+and two 64 KiB banks. Host-staged filesystem changes are validated before
+publication; the native boot selects a complete verified bank and mounts a
+read-only RAM copy. The host simulator exhaustively injects callback failures
+and torn commit records. The consolidated VM gate adds saved-file and recovery
+boots without removable media. The large-file and writable native filesystem,
+real hardware qualification, disk identity/erase/install safeguards, native
+verified trial boot and network update trust remain mandatory release blockers.

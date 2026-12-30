@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential clang lld nasm grub-common grub-pc-bin grub-efi-amd64-bin xorriso qemu-system-x86 ovmf gdisk mtools ripgrep python3 openssl
-      - name: Build and verify native OS, disposable storage, installed VM and exact live USB
+      - name: Build and verify native OS, disposable storage, installed VM persistence/recovery and exact live USB
         run: |
           make x86_64-release
           cd dist
@@ -43,7 +43,7 @@ jobs:
           {
             echo '## Native experimental OS qualification'
             echo
-            echo 'Host tests and VM boot, keyboard, disk-integrity and disposable update transaction gates passed for this commit.'
+            echo 'Host tests and VM boot, keyboard, disk-integrity, installed root snapshot persistence/recovery and disposable update transaction gates passed for this commit.'
             echo
             echo '**Live USB only.** Physical laptop boot, production installation, Secure Boot, authenticated OTA, networking and GPU acceleration remain unqualified.'
             echo

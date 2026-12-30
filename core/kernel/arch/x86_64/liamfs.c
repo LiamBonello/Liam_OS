@@ -1,5 +1,6 @@
 #include "liamfs.h"
 #include "block.h"
+#include "root_snapshot.h"
 
 #define LIAMFS_MAGIC 0x4C46534DU
 #define LIAMFS_VERSION 1U
@@ -642,6 +643,18 @@ u32 x86_64_liamfs_mount_read_only(u32 block_device_id)
     reset_mount(block_device_id);
     return validate_existing(1U);
 }
+
+#ifdef LIAM_ENABLE_HOST_STAGING
+u32 x86_64_liamfs_mount_staging(u32 block_device_id)
+{
+    u64 count;
+    u32 writable;
+    reset_mount(block_device_id);
+    if (!x86_64_block_device_geometry(block_device_id,&count,&writable) ||
+        !writable || count!=X86_64_ROOT_SNAPSHOT_SECTORS) return 0;
+    return validate_existing(0U);
+}
+#endif
 
 u32 x86_64_liamfs_provision_blank(u32 block_device_id)
 {

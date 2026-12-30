@@ -24,6 +24,10 @@ The 32-bit Multiboot2 entry stub needed to enter x86-64 long mode is retained.
 metadata/integrity code, A/B journal policy and native transaction engine
 on disposable RAM and regular-file backends. The installed VM image reserves
 two empty system slots separate from the root, with read-only journal inspection.
+The root now uses a bounded copy-on-write snapshot envelope: two 64 KiB banks
+and independent checksummed commit records. Host tests save and reopen files,
+exercise power-loss recovery, and qualify disk-only boot and fallback in VMs.
+The native runtime still cannot save to physical storage.
 GitHub Actions runs one Production qualification workflow. It also checks
 the actual native boot and a separate, destructive VM-only kernel with marked
 AHCI/NVMe fixtures, flush and cache-bypassing reads and exact disk-byte checks.

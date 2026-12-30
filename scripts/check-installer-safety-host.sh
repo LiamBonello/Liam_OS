@@ -95,11 +95,21 @@ if "$ROOT/scripts/check-gpt-image.sh" --installed installed.img >/dev/null 2>&1;
   echo "Non-empty initial update slot accepted" >&2; exit 1
 fi
 cp before.img installed.img
-# Damage the primary LiamFS superblock, not the GPT partition metadata.
-printf '\000' | dd of=installed.img bs=1 seek=$(((133120 + 64) * 512)) conv=notrunc status=none
+# Damage the committed bank, not the GPT partition metadata.
+printf '\000' | dd of=installed.img bs=1 seek=$(((133120 + 8 + 64) * 512)) conv=notrunc status=none
 if "$ROOT/scripts/check-gpt-image.sh" --installed installed.img >/dev/null 2>&1; then
   echo "Corrupted LiamFS root accepted" >&2; exit 1
 fi
+# Stage a real file in RAM, commit a second snapshot, reopen and verify.
+dd if=before.img of=root-save.img bs=512 skip=133120 count=32768 status=none
+"$ROOT/scripts/check-gpt-image.sh" --test-root-save root-save.img
+python3 "$ROOT/tests/root_snapshot_image.py" before.img root-save.img
+cp before.img installed.img
+dd if=root-save.img of=installed.img bs=512 seek=133120 count=32768 conv=notrunc status=none
+"$ROOT/scripts/check-gpt-image.sh" --installed installed.img
+# Damage the newest committed bank; the original consistent bank survives.
+printf '\000' | dd of=installed.img bs=1 seek=$(((133120 + 8 + 128 + 64) * 512)) conv=notrunc status=none
+"$ROOT/scripts/check-gpt-image.sh" --installed installed.img
 # Formatter rejects data anywhere in the isolated root volume.
 truncate -s 16M nonblank-root.img
 printf 'preserve me' | dd of=nonblank-root.img bs=1 seek=1000000 conv=notrunc status=none

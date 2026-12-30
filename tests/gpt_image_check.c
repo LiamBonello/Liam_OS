@@ -8,6 +8,7 @@
 #include "gpt.h"
 #include "liamfs.h"
 #include "root_volume.h"
+#include "root_snapshot.h"
 #include "update_journal.h"
 
 #define ROOT_START_LBA 133120ULL
@@ -46,43 +47,91 @@ static int verify_root(u32 device)
            !memcmp(content, install_marker, count);
 }
 
-/* Provision only an exact-size, genuinely blank regular partition image.
- * It is never invoked on the parent disk or a block device. */
-static int format_root(const char *path)
+static u8 staging[X86_64_ROOT_SNAPSHOT_BYTES];
+
+static u32 ram_read(void *context,u64 lba,void *buffer)
 {
+    if (!context || lba>=X86_64_ROOT_SNAPSHOT_SECTORS) return 0;
+    memcpy(buffer,(u8 *)context+lba*512,512);
+    return 1;
+}
+
+static u32 ram_write(void *context,u64 lba,const void *buffer)
+{
+    if (!context || lba>=X86_64_ROOT_SNAPSHOT_SECTORS) return 0;
+    memcpy((u8 *)context+lba*512,buffer,512);
+    return 1;
+}
+
+static u32 flush_image(void *context)
+{
+    return fsync(*(int *)context)==0;
+}
+
+/* Provision or exercise only an exact-size isolated regular partition image.
+ * All LiamFS operations occur in staging RAM. Publish a checked snapshot
+ * only when every operation and the full filesystem check succeed. */
+static int root_image(const char *path,int save_test)
+{
+    static const char saved[]="Liam OS saved across reboot\n";
     int fd = open(path, O_RDWR | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) { perror("open root image"); return 1; }
     struct stat st;
     struct x86_64_block_state block;
-    u8 sector[X86_64_BLOCK_SECTOR_SIZE];
+    u8 sector[512];
+    u64 generation=0,loaded=0;
     int ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
-             (u64)st.st_size == ROOT_SECTORS * X86_64_BLOCK_SECTOR_SIZE;
-    for (u64 lba = 0U; ok && lba < ROOT_SECTORS; ++lba) {
-        ok = read_image(&fd, lba, sector);
-        for (u32 j = 0U; ok && j < sizeof(sector); ++j) ok = sector[j] == 0U;
+             st.st_nlink==1 && (u64)st.st_size == ROOT_SECTORS * 512;
+    const struct x86_64_root_snapshot_io io={&fd,ROOT_SECTORS,read_image,write_image,flush_image};
+    if (ok && save_test) {
+        ok=x86_64_root_snapshot_load(&io,staging,&generation) && generation==1;
+    } else {
+        for (u64 lba = 0; ok && lba < ROOT_SECTORS; ++lba) {
+            ok = read_image(&fd, lba, sector);
+            for (u32 j = 0; ok && j < sizeof(sector); ++j) ok = sector[j] == 0;
+        }
+        memset(staging,0,sizeof(staging));
     }
     if (ok) {
         x86_64_block_init(&block);
-        ok = x86_64_block_register_device(0U, 512U, ROOT_SECTORS, 1U,
-                                            &fd, read_image, write_image) &&
-             x86_64_liamfs_provision_blank(0U) &&
-             x86_64_liamfs_ensure_directory("etc") &&
-             x86_64_liamfs_ensure_directory("home") &&
-             x86_64_liamfs_ensure_file("etc/liam.conf", install_marker,
-                                      sizeof(install_marker)-1U) &&
-             fsync(fd) == 0;
+        ok=x86_64_block_register_device(0,512,X86_64_ROOT_SNAPSHOT_SECTORS,1,
+                                         staging,ram_read,ram_write);
+        if (ok && save_test) {
+            ok=x86_64_liamfs_mount_staging(0) &&
+               x86_64_liamfs_ensure_file("home/reboot.txt",saved,sizeof(saved)-1);
+        } else if (ok) {
+            ok=x86_64_liamfs_provision_blank(0) &&
+               x86_64_liamfs_ensure_directory("etc") &&
+               x86_64_liamfs_ensure_directory("home") &&
+               x86_64_liamfs_ensure_file("etc/liam.conf",install_marker,sizeof(install_marker)-1);
+        }
+        if (ok) {
+            x86_64_block_init(&block);
+            ok=x86_64_block_register_device(0,512,X86_64_ROOT_SNAPSHOT_SECTORS,0,
+                                             staging,ram_read,NULL) &&
+               verify_root(0) && x86_64_root_snapshot_commit(&io,staging,generation);
+        }
     }
     if (ok) {
+        memset(staging,0,sizeof(staging));
+        ok=x86_64_root_snapshot_load(&io,staging,&loaded) && loaded==generation+1;
         x86_64_block_init(&block);
-        ok = x86_64_block_register_device(0U, 512U, ROOT_SECTORS, 0U,
-                                            &fd, read_image, NULL) && verify_root(0U);
+        ok=ok && x86_64_block_register_device(0,512,X86_64_ROOT_SNAPSHOT_SECTORS,0,
+                                              staging,ram_read,NULL) && verify_root(0);
+        if (ok && save_test) {
+            char content[sizeof(saved)];
+            u32 count=0;
+            ok=x86_64_liamfs_read_file("home/reboot.txt",content,sizeof(content),&count) &&
+               count==sizeof(saved)-1 && !memcmp(content,saved,count);
+        }
     }
     close(fd);
     if (!ok) {
-        fprintf(stderr, "Refusing to provision nonblank, invalid or unwritable root image: %s\n", path);
+        fprintf(stderr,"Refusing invalid/unsafe root image or failed snapshot transaction: %s\n",path);
         return 1;
     }
-    puts("PASS: isolated LiamFS root provisioned and remounted read-only");
+    puts(save_test?"PASS: isolated saved-file snapshot committed and reopened":
+                   "PASS: isolated LiamFS snapshot provisioned and remounted read-only");
     return 0;
 }
 
@@ -141,7 +190,8 @@ int main(int argc, char **argv)
                                  0xba,0x4b,0x00,0xa0,0xc9,0x3e,0xc9,0x3b};
     struct stat st;
     u8 sector[X86_64_BLOCK_SECTOR_SIZE];
-    if (argc == 3 && !strcmp(argv[1], "--format-root")) return format_root(argv[2]);
+    if (argc == 3 && !strcmp(argv[1], "--format-root")) return root_image(argv[2],0);
+    if (argc == 3 && !strcmp(argv[1], "--test-root-save")) return root_image(argv[2],1);
     if (argc == 3 && !strcmp(argv[1], "--format-update")) return format_update(argv[2]);
     int installed = argc == 3 && !strcmp(argv[1], "--installed");
     if (argc != 2 && !installed) return 2;

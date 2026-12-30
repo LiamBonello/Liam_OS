@@ -66,6 +66,8 @@
 ./core/kernel/arch/x86_64/process.h
 ./core/kernel/arch/x86_64/ps2_keyboard.c
 ./core/kernel/arch/x86_64/ps2_keyboard.h
+./core/kernel/arch/x86_64/root_snapshot.c
+./core/kernel/arch/x86_64/root_snapshot.h
 ./core/kernel/arch/x86_64/root_volume.c
 ./core/kernel/arch/x86_64/root_volume.h
 ./core/kernel/arch/x86_64/runtime.c
@@ -134,6 +136,7 @@
 ./scripts/check-live-keyboard.py
 ./scripts/check-memory-safety-host.sh
 ./scripts/check-production-readiness.sh
+./scripts/check-root-snapshot-host.sh
 ./scripts/check-storage-safety-host.sh
 ./scripts/check-update-journal-host.sh
 ./scripts/check-update-store-host.sh
@@ -158,6 +161,8 @@
 ./tests/memory_safety.c
 ./tests/native_update_manifest.py
 ./tests/ps2_keyboard.c
+./tests/root_snapshot.c
+./tests/root_snapshot_image.py
 ./tests/storage_geometry.c
 ./tests/storage_safety.c
 ./tests/update_journal.c

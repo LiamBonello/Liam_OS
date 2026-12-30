@@ -1,4 +1,5 @@
 #include "root_volume.h"
+#include "root_snapshot.h"
 #include "liamfs.h"
 #include "update_journal.h"
 
@@ -11,6 +12,8 @@ struct root_view {
 static struct x86_64_gpt_table scratch_table;
 static struct root_view selected_root;
 static u32 root_selected;
+static u8 root_image[X86_64_ROOT_SNAPSHOT_BYTES];
+static u64 root_generation;
 
 static u32 equal_guid(const u8 *a, const u8 *b)
 {
@@ -27,7 +30,21 @@ static u32 root_read(void *context, u64 lba, void *buffer)
 {
     const struct root_view *r = context;
     if (!r || !buffer || lba >= r->count || r->first > ~0ULL-lba) return 0U;
-    return x86_64_block_read_sector(r->parent, r->first+lba, buffer);
+    return x86_64_block_read_sector_uncached(r->parent, r->first+lba, buffer);
+}
+
+static u32 snapshot_read(void *context, u64 lba, void *buffer)
+{
+    const u8 *image=context;
+    if (!image || !buffer || lba>=X86_64_ROOT_SNAPSHOT_SECTORS) return 0U;
+    for (u32 i=0;i<X86_64_BLOCK_SECTOR_SIZE;++i)
+        ((u8 *)buffer)[i]=image[lba*X86_64_BLOCK_SECTOR_SIZE+i];
+    return 1U;
+}
+
+u64 x86_64_root_volume_generation(void)
+{
+    return root_selected?root_generation:0;
 }
 
 static u32 root_marker_valid(void)
@@ -73,9 +90,11 @@ u32 x86_64_root_volume_mount_read_only(const u8 *unique_guid)
     if (x86_64_block_device_geometry(X86_64_ROOT_VOLUME_DEVICE_ID,
                                      &ignored_capacity, &ignored_writable)) return 0U;
     selected_root = candidate;
+    const struct x86_64_root_snapshot_io io={&selected_root,selected_root.count,root_read,0,0};
+    if (!x86_64_root_snapshot_load(&io,root_image,&root_generation)) return 0U;
     if (!x86_64_block_register_device(X86_64_ROOT_VOLUME_DEVICE_ID,
-                                      X86_64_BLOCK_SECTOR_SIZE, selected_root.count, 0U,
-                                      &selected_root, root_read, 0) ||
+                                      X86_64_BLOCK_SECTOR_SIZE, X86_64_ROOT_SNAPSHOT_SECTORS, 0U,
+                                      root_image, snapshot_read, 0) ||
         !x86_64_liamfs_mount_read_only(X86_64_ROOT_VOLUME_DEVICE_ID) || !root_marker_valid()) {
         x86_64_liamfs_mount_and_smoke(&discarded, X86_64_ROOT_VOLUME_DEVICE_ID, 0U);
         return 0U;

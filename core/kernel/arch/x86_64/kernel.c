@@ -995,6 +995,18 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
         u32 root_ready = x86_64_root_volume_mount_read_only(context.boot_info.installed_root_guid);
         liamfs_state = *x86_64_liamfs_get_state();
         x86_64_serial_write_u32("Installed root read-only ready: ", root_ready);
+        x86_64_serial_write_hex64("Installed root snapshot generation: 0x",x86_64_root_volume_generation());
+        /* Qualification of the host-staged saved-file snapshot. Do not write
+         * anything during boot; a clean installed image has no test file. */
+        static const char saved[]="Liam OS saved across reboot\n";
+        u8 saved_data[sizeof(saved)];
+        u32 saved_size=0;
+        u32 saved_ok=root_ready && x86_64_root_volume_generation()==2 &&
+            x86_64_liamfs_read_file("home/reboot.txt",saved_data,sizeof(saved_data),&saved_size) &&
+            saved_size==sizeof(saved)-1;
+        for (u32 i=0;saved_ok && i<saved_size;++i)
+            if (saved_data[i]!=(u8)saved[i]) saved_ok=0;
+        x86_64_serial_write_u32("Installed root saved file ready: ",saved_ok);
         x86_64_serial_write_u32("Installed update journal read-only ready: ",
                                 root_ready && x86_64_root_volume_update_ready());
         x86_64_serial_write_u32("Installed root block writes: ", x86_64_block_get_state()->write_requests);

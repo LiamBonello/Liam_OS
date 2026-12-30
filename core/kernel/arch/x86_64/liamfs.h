@@ -41,6 +41,10 @@ struct x86_64_liamfs_state {
 /* Provision only an explicitly selected, known disposable/isolated volume.
  * Mounting existing data is strictly read-only; never repairs or formats. */
 u32 x86_64_liamfs_provision_blank(u32 block_device_id);
+#ifdef LIAM_ENABLE_HOST_STAGING
+/* Host-only staging RAM for a snapshot: never bind to a physical device. */
+u32 x86_64_liamfs_mount_staging(u32 block_device_id);
+#endif
 u32 x86_64_liamfs_mount_read_only(u32 block_device_id);
 void x86_64_liamfs_mount_and_smoke(struct x86_64_liamfs_state *state, u32 block_device_id,
                                    u32 disposable_smoke);
