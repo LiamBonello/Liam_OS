@@ -54,6 +54,7 @@ fi
 
 require_marker "boot-pipeline: GRUB ready"
 require_marker "boot-pipeline: Kernel ready"
+require_marker "Native update integrity selftest: 1"
 require_marker "Liam_OS x86_64 shell online"
 require_marker "Installed root read-only ready: 1"
 require_marker "Installed root block writes: 0"

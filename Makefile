@@ -1,4 +1,4 @@
-.PHONY: all core core-debug run run-debug check check-tools check-x86_64 check-storage-safety-host check-memory-safety-host check-installer-safety-host check-gpt-safety-host check-update-safety-host check-display-safety-host check-keyboard-safety-host x86_64-update-candidate check-x86_64-update-candidate check-x86_64-usb check-x86_64-disk-safety check-x86_64-uefi check-x86_64-installed-disk check-x86_64-installer production-check hardware-profile x86_64-info x86_64-check-tools x86_64-iso-check-tools x86_64-kernel x86_64-iso x86_64-usb-image x86_64-installed-image x86_64-release x86_64-run desktop-check desktop-build desktop-vm-check clean manifest dist structure
+.PHONY: all core core-debug run run-debug check check-tools check-x86_64 check-storage-safety-host check-memory-safety-host check-installer-safety-host check-gpt-safety-host check-update-safety-host check-display-safety-host check-keyboard-safety-host x86_64-update-candidate check-x86_64-update-candidate check-x86_64-usb check-x86_64-disk-safety check-x86_64-uefi check-x86_64-installed-disk check-x86_64-installer production-check hardware-profile x86_64-info x86_64-check-tools x86_64-iso-check-tools x86_64-kernel x86_64-iso x86_64-usb-image x86_64-installed-image x86_64-release x86_64-run clean manifest dist structure
 
 all: x86_64-iso
 
@@ -33,6 +33,7 @@ check-keyboard-safety-host:
 
 check-update-safety-host:
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/update_lab.py
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/native_update_manifest.py
 
 x86_64-update-candidate:
 	./scripts/build-x86_64-update-candidate.sh
@@ -69,7 +70,7 @@ hardware-profile:
 x86_64-info:
 	@echo "Liam_OS x86_64 is the active development target."
 	@echo "Top-level defaults: make, make run, make check, and make check-tools target x86_64."
-	@echo "Native is now x86_64-only; make desktop-check, make desktop-build and make desktop-vm-check target the separate Desktop edition."
+	@echo "Native x86_64 is the only supported source target."
 
 x86_64-check-tools:
 	$(MAKE) -C core x86_64-check-tools
@@ -95,17 +96,6 @@ x86_64-release:
 
 x86_64-run:
 	$(MAKE) -C core x86_64-run
-
-desktop-check:
-	PYTHONDONTWRITEBYTECODE=1 python3 desktop/check-source.py
-	PYTHONDONTWRITEBYTECODE=1 python3 desktop/test-harness.py
-
-# Use only in a disposable Debian 13 build VM/container.
-desktop-build: desktop-check
-	./desktop/build.sh "$(abspath dist/desktop)"
-
-desktop-vm-check:
-	python3 desktop/check-vm.py dist/desktop/liam-os-desktop-amd64.iso --report-dir dist/desktop
 
 clean:
 	$(MAKE) -C core clean

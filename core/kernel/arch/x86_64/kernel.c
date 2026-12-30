@@ -24,6 +24,7 @@
 #include "syscall_msr.h"
 #include "tss.h"
 #include "user_mode.h"
+#include "update_manifest.h"
 
 #define X86_64_MSR_APIC_BASE 0x1BU
 
@@ -856,6 +857,7 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
                         context.boot_info.framebuffer_addr == 0xB8000ULL);
     x86_64_serial_write_line("boot-pipeline: GRUB ready");
     x86_64_serial_write_line("boot-pipeline: Kernel ready");
+    x86_64_serial_write_u32("Native update integrity selftest: ", x86_64_update_selftest());
     x86_64_cpuid_state_init(&cpuid_state);
     /* NX is a required baseline feature; do not activate NX entries on a CPU
      * that lacks it. WP also applies user read-only mappings to ring 0. */

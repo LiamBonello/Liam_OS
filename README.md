@@ -1,29 +1,25 @@
 # Liam OS
 
-Liam OS now has two deliberately separate operating-system development tracks.
+Liam OS develops its own independent x86-64 kernel, drivers, system services,
+userland and desktop. It is not a Linux distribution and does not use a Linux
+kernel or Debian userland. Production is the authoritative development branch.
 
-| Track | Purpose | Status |
-| --- | --- | --- |
-| [Liam OS Desktop](desktop/README.md) | Daily-use Linux desktop with a browser, application installer, gaming ecosystem and broad PC hardware driver coverage | Candidate build pipeline; not yet certified for physical installation |
-| [Liam OS Native](docs/architecture-and-readiness-audit.md) | Original x86_64 kernel and operating-system research | Experimental; its current USB images are live/test-only |
+**Status: experimental, live/test-only.** The current native kernel is not an
+everyday desktop OS yet. Hardware compatibility, writable installation, native
+networking, graphics acceleration, third-party applications and safe automatic
+updates are still development milestones, not release claims.
 
-## Desktop
+- [Architecture and readiness audit](docs/architecture-and-readiness-audit.md)
+- [Live USB and installation readiness](docs/usb-and-installation.md)
+- [Native signed update architecture and development gates](docs/system-updates.md)
+- [Physical laptop qualification plan](docs/laptop-qualification.md)
 
-The Desktop edition uses Debian 13 (trixie), the upstream Linux kernel and KDE Plasma.
-It adds an interactive graphical installer, local hardware diagnostics, Firefox, Discover
-and security-update configuration. It does **not** make the original kernel binary-compatible
-with Linux or Windows. The native source, tests and build targets remain unchanged.
+Use the root Makefile for native development. Host build tools (such as Clang,
+NASM, GRUB, Python, OpenSSL and QEMU) do not make the shipped kernel Linux-based.
+The obsolete 32-bit i386 implementation and the separate Debian desktop
+experiment are no longer part of the current source; Git history is retained.
+The 32-bit Multiboot2 entry stub needed to enter x86-64 long mode is retained.
 
-Build and validation instructions: [Desktop developer guide](desktop/README.md).
-The [Desktop candidate workflow](.github/workflows/desktop-candidate.yml) uploads an ISO
-only after successful live-VM checks. It is not a general availability release.
-Always verify the checksum and complete the physical live-session checks before
-considering installation.
-
-## Native
-
-The obsolete 32-bit i386 implementation and build targets have been removed from the current source tree. Historical revisions remain in Git. The 32-bit Multiboot2 entry stub needed to enter x86_64 long mode is retained.
-
-Use the root Makefile for the original kernel. See the [native USB and installation
-readiness guide](docs/usb-and-installation.md). Do not use any experimental native
-installed-disk image on a real laptop.
+`make check-update-safety-host` exercises the signed host update lab and native
+metadata/integrity code. GitHub Actions also checks the actual native kernel boot.
+A passing experimental build is not permission to install onto a real laptop.

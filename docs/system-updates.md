@@ -1,6 +1,6 @@
 # Liam OS system updates — experimental implementation
 
-**Status: host-only reference implementation, not native OTA or production release software.**
+**Status: native metadata/integrity primitives plus host-only signed A/B reference implementation; not native OTA or production release software.**
 The aim is one USB install followed by verified updates from Settings, preserving user
 files. Neither installed mode nor the updater is ready to write a physical disk.
 Keep the native kernel; Python and OpenSSL are build/test-host dependencies only.
@@ -26,6 +26,24 @@ keys, versioned metadata, rotation and revocation. Signed release metadata with
 expiration, delegated trust and freshness protection should follow established
 practices such as [The Update Framework](https://theupdateframework.io/docs/security/).
 The single-key lab protocol is not a TUF implementation.
+
+## Native kernel milestone
+
+The native kernel now compiles a bounded, allocation-free parser for the exact
+canonical signed manifest bytes produced by the host lab, and SHA-256 integrity
+verification for an in-memory payload (maximum 32 MiB). A separate freshness
+check accepts an externally trusted time and sequence high-water mark. No key,
+network connection, disk write or boot selection is involved. Manifest contents
+are untrusted until an authenticated signature verifier is integrated; a matching
+SHA-256 alone proves no publisher identity. Native boot checks require the
+integrity self-test marker, and host tests compare the C implementation against
+Python canonical metadata and SHA-256 across block and padding boundaries.
+
+The previously separate Debian/APT edition is retired. Its GPG archive keys and
+APT repository are not native update trust roots. GitHub Pages can later serve
+public signed native manifests and payloads, but no production trust root or
+native endpoint is provisioned. Remove the unused APT environment secrets.
+Production branch development is not equivalent to publishing an update.
 
 ## What the host lab implements
 

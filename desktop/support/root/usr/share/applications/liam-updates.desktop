@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Liam OS Updates
-Comment=Check and install signed system and application updates
-Exec=plasma-discover --mode Update
-Icon=system-software-update
-Terminal=false
-Categories=System;Settings;
