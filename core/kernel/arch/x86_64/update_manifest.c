@@ -122,35 +122,71 @@ static void compress(u32 h[8], const u8 block[64])
     h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=z;
 }
 
+void x86_64_update_hash_init(struct x86_64_update_hash *hash)
+{
+    if (!hash) return;
+    hash->h[0]=0x6a09e667; hash->h[1]=0xbb67ae85; hash->h[2]=0x3c6ef372; hash->h[3]=0xa54ff53a;
+    hash->h[4]=0x510e527f; hash->h[5]=0x9b05688c; hash->h[6]=0x1f83d9ab; hash->h[7]=0x5be0cd19;
+    hash->length=0;
+    hash->finished=0;
+    for (u32 i=0; i<64; ++i) hash->tail[i]=0;
+}
+
+u32 x86_64_update_hash_append(struct x86_64_update_hash *hash, const u8 *bytes, usize length)
+{
+    if (!hash || hash->finished || (!bytes && length) ||
+        hash->length>X86_64_UPDATE_MAX_PAYLOAD ||
+        length>X86_64_UPDATE_MAX_PAYLOAD-hash->length) return 0;
+    usize used=hash->length%64;
+    hash->length+=length;
+    if (used) {
+        while (used<64 && length) {
+            hash->tail[used++]=*bytes++;
+            --length;
+        }
+        if (used<64) return 1;
+        compress(hash->h,hash->tail);
+    }
+    while (length>=64) {
+        compress(hash->h,bytes);
+        bytes+=64;
+        length-=64;
+    }
+    for (usize i=0; i<length; ++i) hash->tail[i]=bytes[i];
+    return 1;
+}
+
+u32 x86_64_update_hash_finish(struct x86_64_update_hash *hash, u8 *digest)
+{
+    if (!hash || !digest || hash->finished || !hash->length ||
+        hash->length>X86_64_UPDATE_MAX_PAYLOAD) return 0;
+    usize used=hash->length%64;
+    hash->tail[used++]=0x80;
+    for (usize i=used; i<64; ++i) hash->tail[i]=0;
+    if (used>56) {
+        compress(hash->h,hash->tail);
+        for (usize i=0; i<64; ++i) hash->tail[i]=0;
+    }
+    u64 bits=hash->length*8;
+    for (u32 i=0; i<8; ++i) hash->tail[63-i]=(u8)(bits>>(8*i));
+    compress(hash->h,hash->tail);
+    for (u32 i=0; i<32; ++i) digest[i]=(u8)(hash->h[i/4]>>(24-8*(i%4)));
+    hash->finished=1;
+    return 1;
+}
+
 u32 x86_64_update_payload_matches(const struct x86_64_update_manifest *m,
                                   const u8 *payload, usize length)
 {
-    if (!m || !payload || !length || length > X86_64_UPDATE_MAX_PAYLOAD || length != m->size)
-        return 0;
-    u32 h[8];
-    h[0]=0x6a09e667; h[1]=0xbb67ae85; h[2]=0x3c6ef372; h[3]=0xa54ff53a;
-    h[4]=0x510e527f; h[5]=0x9b05688c; h[6]=0x1f83d9ab; h[7]=0x5be0cd19;
-    usize remaining = length;
-    while (remaining >= 64) {
-        compress(h, payload);
-        payload += 64;
-        remaining -= 64;
-    }
-    u8 tail[64];
-    for (usize i = 0; i < 64; ++i) tail[i] = 0;
-    for (usize i = 0; i < remaining; ++i) tail[i] = payload[i];
-    tail[remaining] = 0x80;
-    if (remaining >= 56) {
-        compress(h, tail);
-        for (usize i = 0; i < 64; ++i) tail[i] = 0;
-    }
-    u64 bits = length * 8;
-    for (u32 i = 0; i < 8; ++i) tail[63-i] = (u8)(bits >> (8*i));
-    compress(h, tail);
-    u32 difference = 0;
-    for (u32 i = 0; i < 32; ++i)
-        difference |= (u8)(h[i/4] >> (24 - 8*(i%4))) ^ m->sha256[i];
-    return difference == 0;
+    struct x86_64_update_hash hash;
+    u8 digest[32];
+    if (!m || !payload || !length || length!=m->size) return 0;
+    x86_64_update_hash_init(&hash);
+    if (!x86_64_update_hash_append(&hash,payload,length) ||
+        !x86_64_update_hash_finish(&hash,digest)) return 0;
+    u32 difference=0;
+    for (u32 i=0; i<32; ++i) difference |= digest[i]^m->sha256[i];
+    return difference==0;
 }
 
 u32 x86_64_update_selftest(void)

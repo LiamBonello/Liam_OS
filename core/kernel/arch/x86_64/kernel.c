@@ -26,6 +26,7 @@
 #include "user_mode.h"
 #include "update_manifest.h"
 #include "update_journal.h"
+#include "update_store.h"
 
 #define X86_64_MSR_APIC_BASE 0x1BU
 
@@ -860,6 +861,7 @@ void kernel_main_x86_64(u32 boot_magic, u32 boot_info)
     x86_64_serial_write_line("boot-pipeline: Kernel ready");
     x86_64_serial_write_u32("Native update integrity selftest: ", x86_64_update_selftest());
     x86_64_serial_write_u32("Native update journal selftest: ", x86_64_update_journal_selftest());
+    x86_64_serial_write_u32("Native update store RAM selftest: ", x86_64_update_store_selftest());
     x86_64_cpuid_state_init(&cpuid_state);
     /* NX is a required baseline feature; do not activate NX entries on a CPU
      * that lacks it. WP also applies user read-only mappings to ring 0. */

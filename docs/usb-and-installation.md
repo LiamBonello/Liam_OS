@@ -58,7 +58,7 @@ See [the update system design and test instructions](system-updates.md). Product
 runs signed update safety tests and, only after the actual boot and disk-integrity
 gates succeed, produces a separate **unsigned** kernel update candidate. No signing
 key is configured and the native Settings application reports updates unavailable.
-The host lab simulates an inactive-slot transaction; the native kernel has a tested journal policy and read-only installed-image inspection, but no real update transaction or boot selection. Neither installs to a real disk.
+The host lab simulates an inactive-slot transaction; the native kernel has a tested journal and transaction engine on disposable RAM/regular-file backends, plus read-only installed-image inspection. Actual boot selection and physical writes are disabled. Neither installs to a real disk.
 
 The first physical installation must reserve update slots and preserve user data
 from the outset. Native write safety, protected boot state, actual boot-health

@@ -86,6 +86,8 @@
 ./core/kernel/arch/x86_64/update_journal.h
 ./core/kernel/arch/x86_64/update_manifest.c
 ./core/kernel/arch/x86_64/update_manifest.h
+./core/kernel/arch/x86_64/update_store.c
+./core/kernel/arch/x86_64/update_store.h
 ./core/kernel/arch/x86_64/user_access.h
 ./core/kernel/arch/x86_64/user_context.h
 ./core/kernel/arch/x86_64/user_mode.asm
@@ -135,6 +137,7 @@
 ./scripts/check-production-readiness.sh
 ./scripts/check-storage-safety-host.sh
 ./scripts/check-update-journal-host.sh
+./scripts/check-update-store-host.sh
 ./scripts/check-vm-diagnostics.py
 ./scripts/check-x86_64-disk-safety.sh
 ./scripts/check-x86_64-installed-disk.sh
@@ -159,5 +162,6 @@
 ./tests/storage_safety.c
 ./tests/update_journal.c
 ./tests/update_lab.py
+./tests/update_store.c
 ./tests/vm_diagnostics.py
 ./v3_dbg.obj

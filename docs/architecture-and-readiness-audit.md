@@ -74,3 +74,9 @@ the read-only 16 MiB LiamFS root. Journal inspection in native installed boot
 does not enable disk writes or verified boot. Power-cut record tests are
 host simulations; native durable writes and trial boot/recovery still block
 installation and OTA. See [system updates](system-updates.md).
+
+Follow-up: an allocation-free streaming SHA-256 and bounded A/B transaction
+engine now stage, verify and commit records on private RAM and regular-file
+test backends. Simulated volatile-cache loss and interrupted callbacks exercise
+recovery; native boot runs the private RAM lifecycle. Physical AHCI/NVMe
+write/flush integration, verified boot and authenticity remain release gates.

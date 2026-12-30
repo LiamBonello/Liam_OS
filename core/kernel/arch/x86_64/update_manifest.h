@@ -19,6 +19,18 @@ u32 x86_64_update_parse_manifest(const u8 *bytes, usize length,
 /* Requires a trusted clock and persisted high-water sequence from the caller. */
 u32 x86_64_update_freshness(const struct x86_64_update_manifest *manifest,
                            u64 now, u64 highest_sequence);
+/* Bounded incremental SHA-256 for native update payload streaming. No heap,
+ * external crypto library or full payload allocation. Finish consumes the context. */
+struct x86_64_update_hash {
+    u32 h[8];
+    u64 length;
+    u8 tail[64];
+    u32 finished;
+};
+void x86_64_update_hash_init(struct x86_64_update_hash *hash);
+u32 x86_64_update_hash_append(struct x86_64_update_hash *hash, const u8 *bytes, usize length);
+u32 x86_64_update_hash_finish(struct x86_64_update_hash *hash, u8 *digest);
+
 /* Pure, read-only integrity check; never authorizes an installation. */
 u32 x86_64_update_payload_matches(const struct x86_64_update_manifest *manifest,
                                   const u8 *payload, usize length);

@@ -47,4 +47,7 @@ with open(sys.argv[1]) as handle:
 assert record['slot'] == 'B' and record['sequence'] == 3
 PY
 cmp "$CANDIDATE/kernel.elf" "$LAB/slot-B.elf"
-echo "Real boot-image kernel passed host signed update/rollback simulation (no native update or bootloader certification)"
+# Cross-check the actual boot-tested candidate with the same freestanding
+# transaction code used in the kernel RAM test, on a fresh regular file.
+"$ROOT/scripts/check-update-store-host.sh" "$CANDIDATE/kernel.elf" "$digest"
+echo "Real boot-image kernel passed host signed update/rollback and native transaction simulation (no native signature, physical storage or bootloader certification)"

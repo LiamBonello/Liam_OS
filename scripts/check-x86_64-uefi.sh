@@ -60,6 +60,7 @@ require_marker "boot-pipeline: GRUB ready"
 require_marker "boot-pipeline: Kernel ready"
 require_marker "Native update integrity selftest: 1"
 require_marker "Native update journal selftest: 1"
+require_marker "Native update store RAM selftest: 1"
 require_marker "Liam_OS x86_64 shell online"
 
 printf '%s\n' "x86_64 UEFI smoke test passed"

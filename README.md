@@ -21,7 +21,8 @@ experiment are no longer part of the current source; Git history is retained.
 The 32-bit Multiboot2 entry stub needed to enter x86-64 long mode is retained.
 
 `make check-update-safety-host` exercises the signed host update lab and native
-metadata/integrity code and A/B journal policy. The installed VM image reserves
+metadata/integrity code, A/B journal policy and native transaction engine
+on disposable RAM and regular-file backends. The installed VM image reserves
 two empty system slots separate from the root, with read-only journal inspection.
 GitHub Actions also checks the actual native kernel boot.
 A passing experimental build is not permission to install onto a real laptop.

@@ -1,6 +1,6 @@
 # Liam OS system updates — experimental implementation
 
-**Status: native metadata/integrity primitives, on-disk A/B reservation and journal policy, plus host-only signed A/B reference implementation; not native OTA or production release software.**
+**Status: native metadata/integrity primitives, A/B reservation and journal, disposable-backend native transaction engine, plus host-only signed A/B reference implementation; not native OTA or production release software.**
 The aim is one USB install followed by verified updates from Settings, preserving user
 files. Neither installed mode nor the updater is ready to write a physical disk.
 Keep the native kernel; Python and OpenSSL are build/test-host dependencies only.
@@ -31,9 +31,9 @@ The single-key lab protocol is not a TUF implementation.
 
 The native kernel now compiles a bounded, allocation-free parser for the exact
 canonical signed manifest bytes produced by the host lab, and SHA-256 integrity
-verification for an in-memory payload (maximum 32 MiB). A separate freshness
-check accepts an externally trusted time and sequence high-water mark. No key,
-network connection, disk write or boot selection is involved. Manifest contents
+verification for a bounded streaming payload (maximum 32 MiB). A separate freshness
+check accepts an externally trusted time and sequence high-water mark. No key or
+network connection is involved in this verification primitive. Manifest contents
 are untrusted until an authenticated signature verifier is integrated; a matching
 SHA-256 alone proves no publisher identity. Native boot checks require the
 integrity self-test marker, and host tests compare the C implementation against
@@ -76,14 +76,45 @@ bounds. CRC32 detects accidental corruption, not malicious tampering.
 An old surviving journal after a torn write is recoverable metadata, not
 a trusted high-water counter.
 
-The kernel still boots directly from the EFI partition. No payload slot
-is populated, selectable by the bootloader, or writable by the kernel;
-there is no real trial boot or automatic activation. The journal functions
-are pure policy and serialization, not a privileged update service.
-A future transaction must authenticate the candidate, durably write and
-re-read the inactive slot, write the other journal sector, flush and
-verify it, and protect the high-water sequence independently. Do not treat
-a journal checksum or passed simulated rollback test as verified boot.
+The kernel still boots directly from the EFI partition. Both slots in the
+distributed installed VM image remain empty, and there is no real trial boot
+or automatic activation. The journal functions are pure policy and serialization,
+not a privileged update service.
+
+## Native transaction engine (disposable backends only)
+
+`update_store.c` implements the next integration layer in freestanding C.
+It accepts a strictly bounded 65 MiB partition-relative I/O interface with
+explicit write, flush and independent readback callbacks. Current callers
+are limited to private RAM sectors at kernel boot and disposable regular-file
+host tests; there is deliberately **no physical block-device binding**.
+
+The engine models initial enrollment, streaming staging, trial selection and
+health confirmation. It checks the confirmed slot before staging, validates a
+newer candidate (using externally authenticated metadata and trusted time),
+writes only the inactive slot, hashes the incoming stream, flushes, then hashes
+the actual stored bytes, including checking final-sector zero padding.
+Only after readback matches does it write the alternate journal record,
+flush and independently read both records. A trial is returned only after its
+attempt counter has been committed; an unconfirmed or damaged trial rolls back
+to the intact confirmed slot. Corrupted confirmed payloads fail closed.
+Failures after writes begin may be ambiguous: callers must recover/reopen the
+backend before continuing, not assume a failed call left all bytes unchanged.
+
+The kernel boot selftest exercises the entire lifecycle on private RAM sectors.
+Host tests use a volatile-cache/durable-media model and independently inject
+failures before and after each stage/selection/confirmation callback, including
+torn writes and corrupt readback. A separate disposable regular-file integration
+test calls fsync, closes and reopens the file and verifies untouched outside-region
+sentinels. CI additionally runs that integration on the exact boot-tested
+kernel payload, cross-checking SHA-256 against the existing host tool.
+This is not evidence that AHCI or NVMe hardware honors flush or cache bypass.
+
+Still required: native Ed25519 verification of exact signed manifests, protected
+monotonic sequence and key provisioning, real partition-scoped uncached reads,
+device flush semantics, trusted bootloader/recovery selection and authenticated
+running identity. Callback inputs are privileged test inputs, not an external
+update API. Test signatures, digests and CRCs do not establish verified boot.
 
 ## What the host lab implements
 
@@ -136,7 +167,7 @@ secure provisioning require the owner to establish a separate release authority.
 
 1. Install onto an explicitly selected and confirmed SSD. The experimental VM
    layout now reserves A/B slots and separate user-data, but requires durable
-   power-loss safe writes, physical volume identity and actual NVMe/AHCI tests. Current experimental LiamFS
+   power-loss safe physical device writes and flushes, physical volume identity and actual NVMe/AHCI tests. Current experimental LiamFS
    is not adequate for this. Never overwrite the active slot or user partition.
 2. A verified bootloader/recovery environment with a pinned trust root, protected
    monotonic metadata for rollback protection, two-slot selection, watchdog/boot

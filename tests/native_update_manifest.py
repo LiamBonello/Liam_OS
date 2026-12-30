@@ -21,6 +21,11 @@ class Manifest(C.Structure):
         ("sha256", C.c_ubyte * 32), ("source_commit", C.c_ubyte * 20)]
 
 
+class Hash(C.Structure):
+    _fields_ = [("h", C.c_uint32 * 8), ("length", C.c_uint64),
+                ("tail", C.c_ubyte * 64), ("finished", C.c_uint32)]
+
+
 class NativeUpdateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -37,6 +42,15 @@ class NativeUpdateTests(unittest.TestCase):
         cls.fresh.argtypes = [C.POINTER(Manifest), C.c_uint64, C.c_uint64]
         cls.matches = cls.lib.x86_64_update_payload_matches
         cls.matches.argtypes = [C.POINTER(Manifest), C.c_char_p, C.c_uint64]
+        cls.hash_init = cls.lib.x86_64_update_hash_init
+        cls.hash_init.argtypes = [C.POINTER(Hash)]
+        cls.hash_init.restype = None
+        cls.hash_append = cls.lib.x86_64_update_hash_append
+        cls.hash_append.argtypes = [C.POINTER(Hash), C.c_char_p, C.c_uint64]
+        cls.hash_finish = cls.lib.x86_64_update_hash_finish
+        cls.hash_finish.argtypes = [C.POINTER(Hash), C.POINTER(C.c_ubyte)]
+        for function in (cls.hash_append, cls.hash_finish):
+            function.restype = C.c_uint32
         for function in (cls.parse, cls.fresh, cls.matches, cls.lib.x86_64_update_selftest):
             function.restype = C.c_uint32
 
@@ -71,6 +85,29 @@ class NativeUpdateTests(unittest.TestCase):
                 self.assertEqual(self.matches(C.byref(m), payload, size-1), 0)
                 bad = payload[:-1] + bytes([payload[-1] ^ 1])
                 self.assertEqual(self.matches(C.byref(m), bad, size), 0)
+
+    def test_incremental_hash(self):
+        for size in (1, 55, 56, 63, 64, 65, 119, 120, 127, 128, 129, 511, 512, 513, 8193):
+            payload = (bytes(range(256)) * ((size + 255)//256))[:size]
+            for chunk_size in (1, 7, 63, 64, 65, 127, 512, 1024):
+                with self.subTest(size=size, chunk=chunk_size):
+                    h = Hash()
+                    digest = (C.c_ubyte * 32)()
+                    self.hash_init(C.byref(h))
+                    for offset in range(0, size, chunk_size):
+                        chunk = payload[offset:offset+chunk_size]
+                        self.assertEqual(self.hash_append(C.byref(h), chunk, len(chunk)), 1)
+                        self.assertEqual(self.hash_append(C.byref(h), None, 0), 1)
+                    self.assertEqual(self.hash_finish(C.byref(h), digest), 1)
+                    self.assertEqual(bytes(digest), hashlib.sha256(payload).digest())
+                    self.assertEqual(self.hash_finish(C.byref(h), digest), 0)
+                    self.assertEqual(self.hash_append(C.byref(h), b"x", 1), 0)
+        h = Hash()
+        self.hash_init(C.byref(h))
+        self.assertEqual(self.hash_append(C.byref(h), b"x", lab.MAX_PAYLOAD+1), 0)
+        self.assertEqual(self.hash_append(C.byref(h), None, 1), 0)
+        self.assertEqual(h.length, 0)
+        self.assertEqual(self.hash_finish(C.byref(h), (C.c_ubyte*32)()), 0)
 
     def test_freshness_and_limits(self):
         m = self.decode(self.metadata(sequence=lab.MAX_SEQUENCE,
