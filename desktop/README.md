@@ -53,7 +53,7 @@ target. It uses ordinary files, preserves build logs and refuses unsigned Debian
 metadata. The codename is fixed; versions follow Debian security updates, so rebuilds
 are not necessarily bit-for-bit reproducible. The exact build's ISO hash and package
 versions are recorded. The upstream bootloader shim and signed kernel support are
-requested explicitly. A custom ISO as a whole is not authenticated by Secure Boot.
+requested explicitly. The live GRUB menu automatically boots the normal live session after 10 seconds; serial kernel logs are enabled, but the live serial login service is masked. A custom ISO as a whole is not authenticated by Secure Boot.
 
 On GitHub the workflow uses a privileged Debian build container only on a disposable
 hosted runner, with a read-only source mount and no repository write token or secrets.
@@ -80,7 +80,7 @@ a Plasma process under the live user, actual DHCP, Firefox rendering a local pag
 Calamares configuration, package presence, USB keyboard detection and an actual
 injected evdev F8 press. Two newly-created writable SATA/NVMe sentinel files hold
 filesystem/swap signatures and their hashes must remain byte-identical.
-The test records what passed; it does not certify physical drivers, installation,
+The test saves serial output, exact ISO GRUB configuration, and screenshots of the firmware/GRUB/desktop or failure state. The test records what passed; it does not certify physical drivers, installation,
 internet access, game performance, input on all devices or long-term disk integrity.
 
 ## Laptop live-test sequence

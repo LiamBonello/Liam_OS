@@ -65,6 +65,8 @@ jobs:
             dist/desktop/*.log
             dist/desktop/*layout.txt
             dist/desktop/live-files.txt
+            dist/desktop/iso-grub.cfg
+            dist/desktop/vm-screen-*.ppm
             dist/desktop/VM-RESULT.json
           if-no-files-found: warn
           retention-days: 7

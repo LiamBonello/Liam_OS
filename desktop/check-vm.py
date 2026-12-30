@@ -12,6 +12,7 @@ import os
 import shutil
 import socket
 import stat
+import sys
 import subprocess
 import tempfile
 import time
@@ -54,7 +55,17 @@ def qmp_command(path: Path, command: str, arguments=None):
                     if "error" in message:
                         raise RuntimeError(f"QMP {name}: {message['error']}")
                     if "return" in message:
+                        result = message["return"]
                         break
+            return result
+
+
+def capture_screen(monitor: Path, destination: Path):
+    """Preserve the visible firmware/GRUB/desktop state without altering it."""
+    try:
+        qmp_command(monitor, "screendump", {"filename": str(destination)})
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f"VM screenshot unavailable: {error}", file=sys.stderr)
 
 
 def main():
@@ -79,7 +90,12 @@ def main():
         # Filesystem and swap signatures make the untouched-disk test meaningful.
         for path in (sata, nvme):
             with path.open("xb") as disk:
-                disk.truncate(128 * 1024 * 1024)
+                # Allocate real zeros so the swap signature is not written into a
+                # sparse host file. The guest still sees a disposable block device.
+                path.chmod(0o600)
+                chunk = b"\0" * (1024 * 1024)
+                for _ in range(128):
+                    disk.write(chunk)
         subprocess.run(["mkfs.ext4", "-F", "-q", "-L", "LIAM_SENTINEL", str(sata)], check=True)
         subprocess.run(["mkswap", "-L", "LIAM_SWAP", str(nvme)], check=True)
         before = {path.name: digest(path) for path in (sata, nvme)}
@@ -120,8 +136,16 @@ def main():
         try:
             with qemu_log.open("wb") as log:
                 process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+                started = time.monotonic()
+                screenshots = iter((15, 60, 180))
+                next_screen = next(screenshots, None)
                 try:
                     def marker(token):
+                        nonlocal next_screen
+                        elapsed = time.monotonic() - started
+                        if next_screen is not None and elapsed >= next_screen:
+                            capture_screen(monitor, report / f"vm-screen-{next_screen:03d}s.ppm")
+                            next_screen = next(screenshots, None)
                         output = serial.read_text(errors="replace")
                         if process.poll() is not None:
                             raise RuntimeError(f"QEMU exited early ({process.returncode})")
@@ -132,10 +156,17 @@ def main():
                     wait_until(lambda: marker("LIAM_DESKTOP_INPUT_READY"), 900, "Guest did not reach desktop/input readiness")
                     qmp_command(monitor, "send-key", {"keys": [{"type": "qcode", "data": "f8"}]})
                     wait_until(lambda: marker("LIAM_DESKTOP_SMOKE_OK"), 90, "No successful guest smoke marker")
+                    capture_screen(monitor, report / "vm-screen-desktop.ppm")
                     # Give background desktop services time to trigger accidental disk writes.
                     time.sleep(10)
                     qmp_command(monitor, "quit")
                     process.wait(timeout=30)
+                except Exception:
+                    if process.poll() is None:
+                        capture_screen(monitor, report / "vm-screen-failure.ppm")
+                    print("Last VM serial output:", file=sys.stderr)
+                    print(serial.read_text(errors="replace")[-12000:], file=sys.stderr)
+                    raise
                 finally:
                     if process.poll() is None:
                         process.terminate()

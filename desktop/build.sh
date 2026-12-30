@@ -37,9 +37,19 @@ lb config \
     --debian-installer none --archive-areas "main contrib non-free non-free-firmware" \
     --apt-secure true --apt-recommends true --security true --updates true \
     --firmware-binary true --firmware-chroot true \
-    --bootappend-live "boot=live components username=liam hostname=liam-live nopersistence noresume systemd.gpt_auto=0" \
+    --bootappend-live "boot=live components username=liam hostname=liam-live nopersistence noresume systemd.gpt_auto=0 console=ttyS0,115200n8 console=tty0 systemd.mask=serial-getty@ttyS0.service" \
     --iso-application "Liam OS Desktop" --iso-publisher "Liam OS" --iso-volume "LIAM_DESKTOP"
 cp -a -- "$src/config/." config/
+# Keep the installed live-build GRUB template and its menu substitutions.
+# An unset GRUB timeout waits indefinitely, preventing unattended VM boot.
+grub_template=/usr/share/live/build/bootloaders/grub-pc/grub.cfg
+if [[ ! -s "$grub_template" ]]; then
+    echo "Missing live-build GRUB template: $grub_template" >&2
+    exit 1
+fi
+mkdir -p config/bootloaders/grub-pc
+cp -- "$grub_template" config/bootloaders/grub-pc/grub.cfg
+printf '\n# Boot normal live mode after 10 seconds, unless the user chooses a menu entry.\nset default=0\nset timeout_style=menu\nset timeout=10\n' >> config/bootloaders/grub-pc/grub.cfg
 lb build 2>&1 | tee "$out/build.log"
 shopt -s nullglob
 images=("$work"/*.iso)
@@ -53,6 +63,12 @@ grep -Eq 'El Torito boot img.*BIOS' "$out/boot-layout.txt"
 grep -Eq 'El Torito boot img.*UEFI' "$out/boot-layout.txt"
 xorriso -indev "${images[0]}" -ls /live > "$out/live-files.txt"
 grep -q 'filesystem.squashfs' "$out/live-files.txt"
+# Verify the generated ISO, not just the input GRUB template.
+xorriso -indev "${images[0]}" -osirrox on -extract /boot/grub/grub.cfg "$out/iso-grub.cfg"
+grep -Fxq 'set default=0' "$out/iso-grub.cfg"
+grep -Fxq 'set timeout_style=menu' "$out/iso-grub.cfg"
+grep -Fxq 'set timeout=10' "$out/iso-grub.cfg"
+grep -Fq 'console=ttyS0,115200n8 console=tty0 systemd.mask=serial-getty@ttyS0.service' "$out/iso-grub.cfg"
 mv -- "${images[0]}" "$out/liam-os-desktop-amd64.iso"
 # Preserve the package manifest where live-build emits one.
 for manifest in "$work"/*.packages "$work"/*.contents; do

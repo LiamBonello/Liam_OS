@@ -31,6 +31,14 @@ class HostHarnessTests(unittest.TestCase):
     def test_wait_accepts_actual_value(self):
         self.assertEqual(vm.wait_until(lambda: "actual result", 2, "deadline"), "actual result")
 
+    def test_capture_screen_is_diagnostic_not_a_release_gate(self):
+        with patch.object(vm, "qmp_command", side_effect=RuntimeError("test screen error")):
+            vm.capture_screen(Path("/tmp/example-qmp.sock"), Path("/tmp/screen.ppm"))
+        with patch.object(vm, "qmp_command") as command:
+            vm.capture_screen(Path("/tmp/example-qmp.sock"), Path("/tmp/screen.ppm"))
+            command.assert_called_once_with(Path("/tmp/example-qmp.sock"), "screendump",
+                                            {"filename": "/tmp/screen.ppm"})
+
     def test_qmp_handshake_command_and_event(self):
         class Stream:
             def __init__(self):
